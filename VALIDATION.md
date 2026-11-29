@@ -23,7 +23,7 @@ anything is installed. Exits non-zero on any error. Twenty-one checks:
 | 5 | Shell wiring: every page imported and routed in `App.jsx`, every `nav.js` link has a Route and a title (which `PanelTransition` draws as the page's heading), every page is a `PanelTransition` page |
 | 6 | Every frontend API call (`api.*`, `fetchAll`, `downloadFile`) resolves to a registered backend route prefix |
 | 7 | All frontend relative imports resolve |
-| 8 | Theme system: four theme packs and four accent packs, every token present, no hard-coded colours in pages (warning) |
+| 8 | Theme system: six theme packs and four accent packs, every token present, no hard-coded colours in pages (warning) |
 | 9 | Every third-party backend import is in `requirements.txt` |
 | 10 | Deploy artifacts: compose contexts exist, `entrypoint.sh` present, every env key `settings.py` reads is documented in `.env.example` |
 | 11 | Demo-data integrity: every control id the bootstrap references exists in the framework JSON |
