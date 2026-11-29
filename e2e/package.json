@@ -1,6 +1,6 @@
 {
   "name": "conformiti-e2e",
-  "version": "0.9.5oh",
+  "version": "0.9.5oi",
   "private": true,
   "type": "module",
   "description": "End-to-end browser tests. Kept out of frontend/ so Playwright never enters the application's dependency tree or its npm audit.",
@@ -15,6 +15,6 @@
     "install-browsers": "playwright install --with-deps chromium"
   },
   "devDependencies": {
-    "@playwright/test": "^1.64.1"
+    "@playwright/test": "^1.65.1"
   }
 }

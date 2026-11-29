@@ -11,6 +11,20 @@ says what changed and what to expect on upgrade.
 
 ---
 
+## [0.9.5oi], 2026-11-28
+
+Dependency updates, Django 5.2.19 among them, and the roadmap and validation documents brought up to date. No migration.
+
+**On upgrade.**
+- No migration, and no stored data changes.
+- Rebuild (`docker compose up -d --build`) or pull the new images to take the updated dependencies. The README's Upgrading section has the full sequence.
+
+**Dependencies.** Django 5.2.19, boto3 1.44.11, Celery 5.7.0, redis-py 8.2.0, psycopg 3.3.9, gunicorn 27.0.1 and signxml 5.3.1 in the backend; axios 1.21.1, framer-motion 14.14, lucide-react 1.79, React Router 7.18.7, tailwind-merge 3.7.1, Vite's React plugin 6.3.0, Autoprefixer 10.7.0, PostCSS 8.5.33 and Vite 8.3.8 in the front end; Playwright 1.65.1 for the browser tests; docker/login-action 4.7.0 in the publishing workflow. The browser tests ignore a read the page cancelled by navigating away, which Playwright 1.65 now reports as a failed request; an aborted write still fails them. No setting or step changes.
+
+**Documentation.**
+- ROADMAP.md lists the revisions through this one, where it stopped at 0.9.5mf.
+- VALIDATION.md names the six theme packs the validator checks, not four.
+
 ## [0.9.5oh], 2026-11-18
 
 The interface takes the Conformiti theme: the product is lit from behind, its panels are translucent over that light, and the accent glows where it marks progress or the current place. No migration.

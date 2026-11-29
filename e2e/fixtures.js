@@ -38,6 +38,8 @@ export const test = base.extend({
     page.on("pageerror", (err) => problems.push(`pageerror: ${err.message}`));
     page.on("requestfailed", (req) => {
       const failure = req.failure()?.errorText || "";
+      // Playwright 1.65 reports a read the page cancelled by navigating away; an aborted write is still a failure.
+      if (req.method() === "GET" && /ERR_ABORTED/.test(failure)) return;
       const text = `${req.method()} ${req.url()}: ${failure}`;
       if (IGNORED.some((re) => re.test(req.url()) || re.test(failure)) || allowed(text)) return;
       problems.push(`requestfailed: ${text}`);
