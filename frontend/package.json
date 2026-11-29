@@ -14,7 +14,7 @@
   "dependencies": {
     "axios": "^1.21.1",
     "framer-motion": "^14.14.0",
-    "lucide-react": "^1.79.0",
+    "lucide-react": "^1.80.0",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
