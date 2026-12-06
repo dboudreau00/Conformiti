@@ -11,6 +11,28 @@ says what changed and what to expect on upgrade.
 
 ---
 
+## [0.9.5oj], 2026-12-06
+
+What an engineering review of 0.9.5oi found in the audit packages and the vendor questionnaire, closed (REVIEWS.md, 0.9.5oj review): restricted document names in the skipped-evidence notice, a year-over-year count that lost exceptions, a predecessor link an auditor could not open, and two questionnaire transitions that could record contradicting outcomes. No migration.
+
+**On upgrade.**
+- No migration, and no stored data changes.
+- Rebuild (`docker compose up -d --build`) or pull the new images. The README's Upgrading section has the full sequence.
+
+**Security.**
+- Adding controls to a package, or rolling a package forward, named each linked document it skipped because the person assembling could not see its folder. A manager with narrow folder access could read restricted document names that way, and a name alone can identify a personnel matter or an incident. The skipped list now gives the control and the reason only, and the notice on the Packages page counts the documents and names their controls.
+
+**Fixed.**
+- Year over year counted last year's exceptions only on controls kept this year, so dropping the one control that had an exception made the card read "None last year". Every prior control counts now, and the card says how many of those exceptions sit on dropped controls: leaving scope shows neither that an exception was fixed nor that it still stands. A dropped control that had an exception carries the "exception last year" badge in the detail.
+- An auditor issued only this year's package saw "Rolled forward from" as a link, and a Year over year panel, for a package they were not issued, and both were refused when used. The predecessor's name still shows, as the sealed manifest names it, but as plain text, and the comparison appears only to someone who can open both packages.
+- A draft save on the vendor questionnaire checked that the link was open, then wrote. A save that passed the check before the vendor submitted could land after it, leaving the invitation with an older draft and a later save time than the answers filed. The save now rereads the invitation under the row lock submission takes, and is refused once the link is closed.
+- Revoking a questionnaire link checked for a submission on an earlier read. A submission landing in between left the invitation with both a submission and a revocation time, and a withdrawal in the audit trail for answers that were filed. Revocation now decides under the same row lock, is refused once the vendor has submitted, and records a withdrawal only when it withdrew the link.
+
+**API.**
+- `skipped` in the responses of `POST /api/evidence-packages/{id}/add_controls/` and `POST /api/evidence-packages/{id}/roll_forward/` lists `{control, reason}` for each skipped document. The `document` field is gone.
+- A package carries `prior_package_readable`: whether the caller can open its predecessor, and so its comparison.
+- In `GET /api/evidence-packages/{id}/diff/`, `totals.prior_exceptions` counts every prior control with an exception, `totals.prior_exceptions_dropped` counts those on controls dropped this year, and each `controls.removed` entry carries `prior_exception`.
+
 ## [0.9.5oi], 2026-11-28
 
 Dependency updates, Django 5.2.19 among them, and the roadmap and validation documents brought up to date. No migration.
