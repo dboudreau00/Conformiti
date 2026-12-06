@@ -1,6 +1,7 @@
 import json
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.utils import timezone
 
 from attestations.models import EvidencePackage, PackageControl
 from attestations.tests import ASSERTION, PackageTestBase
@@ -82,6 +83,61 @@ class RollForwardTests(PackageTestBase):
         row.operating_conclusion = "no_exceptions"
         row.save()
         self.assertEqual(open_count(), 0)
+
+    def test_a_control_dropped_this_year_keeps_its_prior_exception_in_the_count(self):
+        # Review 2026-12-06, F3: the only prior exception sat on a control that left scope, and the card said
+        # "None last year". Last year's TC1.2 also noted one, kept this year and not yet concluded.
+        PackageControl.objects.filter(package=self.package, control=self.tree.c2).update(
+            operating_conclusion=PackageControl.Conclusion.EXCEPTIONS)
+        new_id = self.roll().data["id"]
+        PackageControl.objects.get(package_id=new_id, control=self.tree.c1).delete()
+
+        d = self.manager_client.get(f"/api/evidence-packages/{new_id}/diff/").data
+        self.assertEqual(d["totals"]["prior_exceptions"], 2)
+        self.assertEqual(d["totals"]["prior_exceptions_dropped"], 1)
+        self.assertEqual(d["totals"]["prior_exceptions_open"], 1)
+        dropped = d["controls"]["removed"][0]
+        self.assertEqual((dropped["control_ref"], dropped["prior_exception"]), ("TC1.1", True))
+        self.assertTrue(d["controls"]["kept"][0]["prior_exception"])
+
+        # The kept control's conclusion this year decides its own open state, whatever happened to the dropped one.
+        row = PackageControl.objects.get(package_id=new_id, control=self.tree.c2)
+        row.design_conclusion = row.operating_conclusion = "no_exceptions"
+        row.save()
+        d = self.manager_client.get(f"/api/evidence-packages/{new_id}/diff/").data
+        self.assertEqual((d["totals"]["prior_exceptions"], d["totals"]["prior_exceptions_dropped"],
+                          d["totals"]["prior_exceptions_open"]), (2, 1, 0))
+
+    def test_a_grantee_of_the_successor_is_offered_no_link_or_comparison_it_cannot_open(self):
+        # Review 2026-12-06, F1. The predecessor's id and name stay: the sealed manifest this auditor downloads
+        # carries both. What goes is the link and the comparison, which the API would refuse.
+        new_id = self.roll().data["id"]
+        self.assertEqual(self.manager_client.post(f"/api/evidence-packages/{new_id}/seal/",
+                                                  {"assertion": ASSERTION}, format="json").status_code, 200)
+
+        def issue(package_id):
+            r = self.manager_client.post("/api/package-grants/", {
+                "package": package_id, "user": self.auditor.pk,
+                "expires_at": (timezone.now() + timezone.timedelta(days=30)).isoformat(),
+            }, format="json")
+            self.assertEqual(r.status_code, 201, r.data)
+
+        issue(new_id)
+        auditor = self.client_for(self.auditor)
+        detail = auditor.get(f"/api/evidence-packages/{new_id}/").data
+        listed = auditor.get("/api/evidence-packages/").data
+        listed = next(p for p in listed.get("results", listed) if p["id"] == new_id)
+        for body in (detail, listed):
+            self.assertFalse(body["prior_package_readable"])
+            self.assertEqual(body["prior_package_name"], "SOC 2 fieldwork")
+        manifest = json.loads(auditor.get(f"/api/evidence-packages/{new_id}/manifest/").content)
+        self.assertEqual(manifest["package"]["prior"]["name"], "SOC 2 fieldwork")
+        self.assertEqual(auditor.get(f"/api/evidence-packages/{new_id}/diff/").status_code, 403)
+
+        issue(self.package.pk)
+        self.assertTrue(auditor.get(f"/api/evidence-packages/{new_id}/").data["prior_package_readable"])
+        self.assertEqual(auditor.get(f"/api/evidence-packages/{new_id}/diff/").status_code, 200)
+        self.assertTrue(self.manager_client.get(f"/api/evidence-packages/{new_id}/").data["prior_package_readable"])
 
     def test_the_sealed_manifest_names_its_predecessor(self):
         new_id = self.roll().data["id"]

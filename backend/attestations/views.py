@@ -173,7 +173,7 @@ class EvidencePackageViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["post"])
     def add_controls(self, request, pk=None):
         """Add controls to a draft, optionally pinning the evidence already linked to each. Evidence the caller cannot
-        see is skipped and reported, never silently dropped and never pinned."""
+        see is skipped and counted against its control, never silently dropped, never pinned and never named."""
         package = self.get_object()
         assert_open(package)
         if not access.can_assemble(request.user):
@@ -212,11 +212,9 @@ class EvidencePackageViewSet(viewsets.ModelViewSet):
                 for link in links:
                     document = link.document
                     if document.folder_id not in visible:
-                        skipped.append({
-                            "control": control.control_id,
-                            "document": document.name,
-                            "reason": "not visible to you",
-                        })
+                        # The control, never the document: a name in a folder this caller cannot read is itself
+                        # a disclosure (a personnel matter, an incident), as the control's own evidence list hides it.
+                        skipped.append({"control": control.control_id, "reason": "not visible to you"})
                         continue
                     pin_document(row, document, request.user, link=link)
 

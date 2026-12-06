@@ -168,14 +168,21 @@ def _send_invite(invite, link):
 
 
 def revoke(invite, request):
-    if invite.submitted_at:
-        raise QuestionnaireError("state", "This questionnaire was already submitted.")
-    if invite.revoked_at:
-        return invite
-    invite.revoked_at = timezone.now()
-    invite.revoked_by = request.user
-    invite.save(update_fields=["revoked_at", "revoked_by"])
-    _audit(request, invite, "delete", f"questionnaire link for {invite.vendor.name} revoked")
+    """Withdraw the link, decided under the row lock ``submit`` takes: a submission that lands between a check made on
+    an earlier read and this write would otherwise leave both timestamps and a withdrawal event for a filed answer."""
+    with transaction.atomic():
+        locked = QuestionnaireInvite.objects.select_for_update().get(pk=invite.pk)
+        if locked.submitted_at:
+            raise QuestionnaireError("state", "This questionnaire was already submitted.")
+        withdrawn = locked.revoked_at is None
+        if withdrawn:
+            locked.revoked_at = timezone.now()
+            locked.revoked_by = request.user
+            locked.save(update_fields=["revoked_at", "revoked_by"])
+    invite.refresh_from_db()
+    if withdrawn:
+        # Only the request that withdrew it records a withdrawal; a repeat answers the same and records nothing.
+        _audit(request, invite, "delete", f"questionnaire link for {invite.vendor.name} revoked")
     return invite
 
 
@@ -222,9 +229,15 @@ def save_draft(invite, answers, request=None):
         clean = validate_answers(answers)
     except ValueError as exc:
         raise QuestionnaireError("answers", str(exc))
-    invite.draft = clean
-    invite.saved_at = timezone.now()
-    invite.save(update_fields=["draft", "saved_at"])
+    with transaction.atomic():
+        # Re-read under the lock submit and revoke take: a save that passed the check above before the link closed
+        # must not write its draft over the answers that were filed.
+        locked = QuestionnaireInvite.objects.select_for_update().get(pk=invite.pk)
+        _require_live(locked)
+        locked.draft = clean
+        locked.saved_at = timezone.now()
+        locked.save(update_fields=["draft", "saved_at"])
+    invite.draft, invite.saved_at = locked.draft, locked.saved_at
     _audit(request, invite, "update", f"questionnaire draft for {invite.vendor.name} saved")
     return invite
 

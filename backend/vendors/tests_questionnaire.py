@@ -1,11 +1,13 @@
 from django.core import mail
 from django.test import override_settings
 from django.utils import timezone
-from rest_framework.test import APIClient
+from rest_framework.test import APIClient, APIRequestFactory
 
+from accounts import tenancy
 from audit.models import AuditLog
 from notifications.notifications import build as build_feed
 from testutils import APITestBase
+from vendors import questionnaire
 from vendors.models import QuestionnaireInvite, Vendor, VendorAssessment
 
 
@@ -342,3 +344,96 @@ class DeadLinkDisclosureTests(APITestBase):
         self.assertEqual(r.data["vendor"], self.vendor.name)
         self.assertTrue(r.data["questions"])
         self.assertEqual(r.data["organisation"], "Acme Ltd")
+
+
+@override_settings(EMAIL_PROVIDER="console", COMPLIANCE_TEAM_EMAIL="grc@test.local",
+                   PUBLIC_URL="https://grc.example")
+class LateWriteTests(APITestBase):
+    """Review 2026-12-06, F4 and F5: a draft save or a revocation that checked the link on an earlier read must not
+    write over a submission that committed in between. ``stale()`` is the row as the losing request read it before
+    the other one committed; the call then writes from that copy, as it would on PostgreSQL after waiting."""
+
+    ANSWERS = {"soc2": {"answer": "yes"}, "dpa": {"answer": "partial"}}
+
+    def setUp(self):
+        super().setUp()
+        self.vendor = _vendor(owner=self.owner)
+        r = self.client_for(self.manager).post(
+            f"/api/vendors/{self.vendor.pk}/questionnaire/send/", {}, format="json")
+        self.invite = QuestionnaireInvite.objects.get(pk=r.data["id"])
+        self.request = APIRequestFactory().post("/")
+        self.request.user = self.manager
+
+    def stale(self):
+        return QuestionnaireInvite.objects.select_related("vendor").get(pk=self.invite.pk)
+
+    def call(self, fn, *args):
+        with tenancy.scoped(self.invite.workspace_id):
+            return fn(*args)
+
+    def withdrawals(self):
+        return AuditLog.objects.filter(object_type="vendor-questionnaire", object_id=str(self.invite.pk),
+                                       action="delete").count()
+
+    def test_a_draft_save_that_lost_the_race_to_submission_is_refused(self):
+        late = self.stale()
+        assessment = self.call(questionnaire.submit, self.stale(), self.ANSWERS, "Nia Northwind")
+        with self.assertRaises(questionnaire.QuestionnaireError) as caught:
+            self.call(questionnaire.save_draft, late, {"soc2": {"answer": "no"}})
+        self.assertEqual(caught.exception.code, "submitted")
+        self.invite.refresh_from_db()
+        self.assertEqual(self.invite.draft, assessment.answers)
+        self.assertEqual(self.invite.draft["soc2"]["answer"], "yes")
+        self.assertEqual(self.invite.saved_at, self.invite.submitted_at)
+
+    def test_a_draft_saved_first_does_not_stop_a_later_submission(self):
+        self.call(questionnaire.save_draft, self.stale(), {"soc2": {"answer": "no"}})
+        assessment = self.call(questionnaire.submit, self.stale(), self.ANSWERS, "Nia Northwind")
+        self.invite.refresh_from_db()
+        self.assertEqual(self.invite.status, "submitted")
+        self.assertEqual(assessment.answers["soc2"]["answer"], "yes")
+        self.assertEqual(self.invite.draft, assessment.answers)
+
+    def test_a_revocation_that_lost_the_race_to_submission_is_refused_and_records_nothing(self):
+        late = self.stale()
+        self.call(questionnaire.submit, self.stale(), self.ANSWERS, "Nia Northwind")
+        with self.assertRaises(questionnaire.QuestionnaireError) as caught:
+            self.call(questionnaire.revoke, late, self.request)
+        self.assertEqual(caught.exception.code, "state")
+        self.invite.refresh_from_db()
+        self.assertIsNone(self.invite.revoked_at)
+        self.assertEqual(self.invite.status, "submitted")
+        self.assertEqual(self.withdrawals(), 0)
+
+    def test_a_submission_that_lost_the_race_to_revocation_is_refused(self):
+        late = self.stale()
+        self.call(questionnaire.revoke, self.stale(), self.request)
+        with self.assertRaises(questionnaire.QuestionnaireError) as caught:
+            self.call(questionnaire.submit, late, self.ANSWERS, "Nia Northwind")
+        self.assertEqual(caught.exception.code, "revoked")
+        self.assertFalse(VendorAssessment.objects.exists())
+        self.invite.refresh_from_db()
+        self.assertIsNone(self.invite.submitted_at)
+        self.assertEqual(self.withdrawals(), 1)
+
+    def test_revoking_twice_answers_the_same_and_records_one_withdrawal(self):
+        first = self.call(questionnaire.revoke, self.stale(), self.request).revoked_at
+        again = self.call(questionnaire.revoke, self.stale(), self.request)
+        self.assertEqual(again.revoked_at, first)
+        self.assertEqual(again.status, "revoked")
+        self.assertEqual(self.withdrawals(), 1)
+
+    def test_save_and_revoke_take_the_row_lock_submit_takes(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        if not connection.features.has_select_for_update:
+            self.skipTest("this backend has no row-level lock to take")
+        for name, fn, args in (("save_draft", questionnaire.save_draft, (self.ANSWERS,)),
+                               ("revoke", questionnaire.revoke, (self.request,))):
+            with CaptureQueriesContext(connection) as queries:
+                self.call(fn, self.stale(), *args)
+            self.assertTrue(
+                any("FOR UPDATE" in q["sql"].upper() and '"vendors_questionnaireinvite"' in q["sql"].lower()
+                    for q in queries.captured_queries),
+                f"{name} wrote without locking the invite row")

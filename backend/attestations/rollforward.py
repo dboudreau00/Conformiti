@@ -74,6 +74,10 @@ def _exception_still_open(row):
     return "exceptions" in conclusions or "no_exceptions" not in conclusions
 
 
+def _had_exception(row):
+    return "exceptions" in (row.design_conclusion, row.operating_conclusion)
+
+
 def _ev(row):
     return {"id": row.pk, "document": row.document_name, "version": row.pinned_version,
             "sha256": row.content_sha256}
@@ -90,8 +94,12 @@ def diff(package):
     added = [cur_rows[k] for k in cur_rows if k not in old_rows]
     removed = [old_rows[k] for k in old_rows if k not in cur_rows]
     kept = []
+    # Last year's exceptions are counted over every prior control, once each. A control dropped since keeps its
+    # exception in the count and is counted apart: leaving scope shows neither that it was fixed nor that it still fails.
     totals = {"evidence_added": 0, "evidence_removed": 0, "evidence_changed": 0, "evidence_same": 0,
-              "prior_exceptions": 0, "prior_exceptions_open": 0}
+              "prior_exceptions": sum(1 for r in old_rows.values() if _had_exception(r)),
+              "prior_exceptions_open": 0,
+              "prior_exceptions_dropped": sum(1 for r in removed if _had_exception(r))}
     for k, row in cur_rows.items():
         old = old_rows.get(k)
         if old is None:
@@ -101,11 +109,9 @@ def diff(package):
         totals["evidence_removed"] += len(e_removed)
         totals["evidence_changed"] += len(e_changed)
         totals["evidence_same"] += len(e_same)
-        prior_exception = "exceptions" in (old.design_conclusion, old.operating_conclusion)
-        if prior_exception:
-            totals["prior_exceptions"] += 1
-            if _exception_still_open(row):
-                totals["prior_exceptions_open"] += 1
+        prior_exception = _had_exception(old)
+        if prior_exception and _exception_still_open(row):
+            totals["prior_exceptions_open"] += 1
         kept.append({
             "id": row.pk, "prior_id": old.pk, "control_ref": row.control_ref, "title": row.title,
             "status_then": old.mgmt_status_display, "status_now": row.mgmt_status_display,
@@ -143,7 +149,8 @@ def diff(package):
                       sorted(added, key=lambda r: r.control_ref)],
             "removed": [{"id": r.pk, "control_ref": r.control_ref, "title": r.title,
                          "prior_design_conclusion": r.design_conclusion,
-                         "prior_operating_conclusion": r.operating_conclusion} for r in
+                         "prior_operating_conclusion": r.operating_conclusion,
+                         "prior_exception": _had_exception(r)} for r in
                         sorted(removed, key=lambda r: r.control_ref)],
             "kept": kept,
         },
@@ -178,8 +185,8 @@ def roll_forward(prior, user, name=None, engagement=None):
             row = snapshot_control(package, control, user, note=old.note)
             for link in control.evidence_links.select_related("document", "linked_by"):
                 if link.document.folder_id not in visible:
-                    skipped.append({"control": control.control_id, "document": link.document.name,
-                                    "reason": "not visible to you"})
+                    # Counted against the control, not named: see add_controls.
+                    skipped.append({"control": control.control_id, "reason": "not visible to you"})
                     continue
                 pin_document(row, link.document, user, link=link)
     return package, skipped

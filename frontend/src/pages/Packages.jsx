@@ -335,12 +335,14 @@ export default function Packages({ me }) {
     await reloadRows();
     await loadPackages();
     const skipped = data.skipped || [];
-    const listed = skipped.slice(0, 3).map((s) => `${s.document} (${s.control})`).join(", ");
+    // The server names the control only: a document in a folder you cannot read stays unnamed.
+    const controls = [...new Set(skipped.map((s) => s.control))];
+    const listed = controls.slice(0, 3).join(", ");
     setMsg({
       ok: true,
       text: `${data.added} ${data.added === 1 ? "control" : "controls"} added to the package.`
         + (skipped.length
-          ? ` ${skipped.length} ${skipped.length === 1 ? "document was" : "documents were"} not pinned as evidence because you cannot see ${skipped.length === 1 ? "it" : "them"}: ${listed}${skipped.length > 3 ? "…" : ""}.`
+          ? ` ${skipped.length} ${skipped.length === 1 ? "document was" : "documents were"} not pinned as evidence because you cannot see ${skipped.length === 1 ? "it" : "them"} (${controls.length === 1 ? "control" : "controls"} ${listed}${controls.length > 3 ? "…" : ""}).`
           : ""),
     });
   };
@@ -466,9 +468,11 @@ export default function Packages({ me }) {
                   {selected.prior_package ? (
                     <p className="mt-2 text-xs text-muted">
                       Rolled forward from{" "}
-                      <button type="button" className="link" onClick={() => pick(selected.prior_package)}>
-                        {selected.prior_package_name}
-                      </button>
+                      {selected.prior_package_readable ? (
+                        <button type="button" className="link" onClick={() => pick(selected.prior_package)}>
+                          {selected.prior_package_name}
+                        </button>
+                      ) : selected.prior_package_name}
                     </p>
                   ) : null}
                   {(selected.successors || []).length ? (
@@ -611,7 +615,8 @@ export default function Packages({ me }) {
               )}
             </Panel>
 
-            {selected.prior_package ? <YearOverYear key={`yoy-${selected.id}`} pkg={selected} /> : null}
+            {selected.prior_package && selected.prior_package_readable
+              ? <YearOverYear key={`yoy-${selected.id}`} pkg={selected} /> : null}
 
             <PbcList key={selected.id} pkg={selected} controls={rows}
                      canRaise={(canAssemble || isGrantee) && selected.status !== "withdrawn"}
@@ -841,8 +846,12 @@ function YearOverYear({ pkg }) {
             <StatCard label="Evidence replaced" value={t.evidence_changed + t.evidence_added}
                       detail={`${t.evidence_changed} changed · ${t.evidence_added} new · ${t.evidence_removed} gone · ${t.evidence_same} unchanged`} />
             <StatCard label="Prior exceptions" value={t.prior_exceptions}
-                      detail={t.prior_exceptions ? `${t.prior_exceptions_open} not yet concluded this year` : "None last year"}
-                      tone={t.prior_exceptions_open ? "danger" : t.prior_exceptions ? "success" : undefined} />
+                      detail={t.prior_exceptions
+                        ? `${t.prior_exceptions_open} not yet concluded this year`
+                          + (t.prior_exceptions_dropped ? ` · ${t.prior_exceptions_dropped} on dropped controls` : "")
+                        : "None last year"}
+                      tone={t.prior_exceptions_open ? "danger" : t.prior_exceptions_dropped ? "warning"
+                        : t.prior_exceptions ? "success" : undefined} />
           </div>
           {(diff.scope.added.length || diff.scope.removed.length) ? (
             <p className="border-t border-line px-5 py-2 text-xs text-muted">
@@ -861,6 +870,7 @@ function YearOverYear({ pkg }) {
               {diff.controls.removed.map((c) => (
                 <li key={`r-${c.id}`} className="px-5 py-2 text-xs">
                   <Badge tone="warning" mono>dropped</Badge> <span className="font-mono text-muted">{c.control_ref}</span> {c.title}
+                  {c.prior_exception ? <Badge tone="danger" mono className="ml-2">exception last year</Badge> : null}
                 </li>
               ))}
               {diff.controls.kept.map((c) => (

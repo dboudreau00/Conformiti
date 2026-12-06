@@ -302,6 +302,7 @@ class EvidencePackageSerializer(serializers.ModelSerializer):
     live_grants = serializers.SerializerMethodField()
     pbc_summary = serializers.SerializerMethodField()
     prior_package_name = serializers.CharField(source="prior_package.name", read_only=True, default=None)
+    prior_package_readable = serializers.SerializerMethodField()
     successors = serializers.SerializerMethodField()
 
     class Meta:
@@ -316,7 +317,7 @@ class EvidencePackageSerializer(serializers.ModelSerializer):
             "manifest_algorithm", "generator",
             "manifest_signature", "signing_key_id", "signing_public_key",
             "withdrawn_at", "withdrawn_reason",
-            "prior_package", "prior_package_name", "successors",
+            "prior_package", "prior_package_name", "prior_package_readable", "successors",
             "created_by_name", "created_at", "updated_at",
             "control_count", "evidence_count", "live_grants", "pbc_summary",
         ]
@@ -352,12 +353,7 @@ class EvidencePackageSerializer(serializers.ModelSerializer):
             for g in live
         ]
 
-    def get_successors(self, obj):
-        """The follow-on packages the caller may read: a draft successor's name and status are not for a grantee who
-        cannot open it."""
-        successors = list(obj.successors.all())
-        if not successors:
-            return []
+    def _readable_ids(self):
         # context is the root serializer's, so a list computes the readable ids once.
         readable = self.context.get("_readable_package_ids")
         if readable is None:
@@ -366,6 +362,21 @@ class EvidencePackageSerializer(serializers.ModelSerializer):
             user = getattr(self.context.get("request"), "user", None)
             readable = set(access.readable_packages(user).values_list("pk", flat=True))
             self.context["_readable_package_ids"] = readable
+        return readable
+
+    def get_prior_package_readable(self, obj):
+        """Whether the caller may open the predecessor, and so its comparison. Its id and name stay in the response:
+        the sealed manifest this caller downloads carries both (bundle.py, "prior"), so withholding them here would
+        hide nothing. The page uses this to offer neither a link nor a comparison it would refuse."""
+        return obj.prior_package_id is not None and obj.prior_package_id in self._readable_ids()
+
+    def get_successors(self, obj):
+        """The follow-on packages the caller may read: a draft successor's name and status are not for a grantee who
+        cannot open it."""
+        successors = list(obj.successors.all())
+        if not successors:
+            return []
+        readable = self._readable_ids()
         return [{"id": s.pk, "name": s.name, "status": s.status} for s in successors if s.pk in readable]
 
     def get_pbc_summary(self, obj):

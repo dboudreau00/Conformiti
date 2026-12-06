@@ -54,6 +54,7 @@ is named by the release that closed it, as the code comments cite it, so the
 | 0.9.5m, release review | **independent** | 3 (one bug, two suggestions), all closed | [CHANGELOG.md](CHANGELOG.md) | 0.9.5ma |
 | 0.9.5ma, documentation audit | internal, run with automated agents | every document held to the code; 19 code defects fixed | [CHANGELOG.md](CHANGELOG.md) | 0.9.5mb (11), 0.9.5mc (8) |
 | 0.9.5ob, source review | **independent** | 70: 62 fixed, 6 not defects as reported, 2 deferred | [REVIEWS.md](REVIEWS.md), 0.9.5oc review | 0.9.5oc |
+| 0.9.5oi, engineering review | engineering | 5: 4 fixed, 1 fixed in part | [REVIEWS.md](REVIEWS.md), 0.9.5oj review | 0.9.5oj |
 
 The independent reviews up to 0.9.5h are the substantial ones. The 0.9.0
 review attacked tenancy, authentication, single sign-on, file ingest,

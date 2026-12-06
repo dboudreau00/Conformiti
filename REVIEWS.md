@@ -1,9 +1,10 @@
 # Security and code reviews
 
-This document consolidates seven review records of Conformiti core: one
-internal line-by-line review (0.2.0) and six independent reviews (an
+This document consolidates eight review records of Conformiti core: one
+internal line-by-line review (0.2.0), six independent reviews (an
 adversarial review of 0.9.0, a source review of 0.9.5, and four further
-source reviews closed in 0.9.5f, 0.9.5h, 0.9.5i and 0.9.5oc). For each review it gives
+source reviews closed in 0.9.5f, 0.9.5h, 0.9.5i and 0.9.5oc), and an
+engineering review of 0.9.5oi closed in 0.9.5oj. For each review it gives
 the method, every finding, and where the finding stands today.
 
 The finding identifiers (S-1, M-4, L-8 and so on) are the ones the code, the
@@ -17,7 +18,8 @@ reviews by the release each one reviewed, so its 0.9.5e review is the "0.9.5f
 review" here.
 
 **Status means status at v0.9.5ma (HEAD b580826)**, except in the 0.9.5oc
-section, which gives it at 0.9.5oc. How a status was set:
+and 0.9.5oj sections, which give it at the release that closed them. How a
+status was set:
 
 - *Fixed*: the named function, setting or file was read at that commit and
   the fix is there, and the backend test modules that lock it pass.
@@ -46,6 +48,7 @@ so.
 | 0.9.5h, fifth independent | independent | 0.9.5g | 14 | 13 | 1 | 0 | 0.9.5h |
 | 0.9.5i, sixth independent | independent | 0.9.5h | 3 | 3 | 0 | 0 | 0.9.5i |
 | 0.9.5oc, seventh independent | independent | 0.9.5ob | 70 (6 not defects as reported) | 62 | 2 deferred | 0 | 0.9.5oc |
+| 0.9.5oj, engineering review | engineering | 0.9.5oi | 5 | 4 in full, 1 in part | 1 part (F1) | 0 | 0.9.5oj |
 
 Notes on the counts:
 
@@ -416,6 +419,32 @@ below. Two findings are the same defect seen twice and keep both identifiers
 
 ---
 
+## 0.9.5oj review: engineering review of 0.9.5oi, closed in 0.9.5oj
+
+Engineering review of 0.9.5oi (5c76f09), dated 2026-12-06, closed in 0.9.5oj.
+Five findings in the sealed packages and the vendor questionnaire, all rated
+P2: four fixed as reported, one (F1) fixed in part, for the reason under
+"Deferred and accepted". The review read the source and ran the validator and
+two test modules; it did not run concurrent requests. Each fix has a test that
+fails on 0.9.5oi. Tests are in `attestations/tests.py`
+(`DisclosureBoundaryTests`), `attestations/tests_rollforward.py` and
+`vendors/tests_questionnaire.py` (`LateWriteTests`).
+
+| ID | Sev | Finding | Status at 0.9.5oj |
+|---|---|---|---|
+| F1 | P2 | Predecessor metadata bypasses package visibility | Fixed in part. A package carries `prior_package_readable`, and the Packages page offers neither a link nor a comparison the API would refuse. The predecessor's id and name stay in the response: the sealed manifest the same reader downloads carries both. `test_a_grantee_of_the_successor_is_offered_no_link_or_comparison_it_cannot_open` |
+| F2 | P2 | Skipped evidence identifies restricted documents | Fixed. `add_controls` and `roll_forward` report `{control, reason}` for each skipped document, never its name, and the notice names controls. `test_pinning_requires_visibility_and_is_not_launderable` |
+| F3 | P2 | A removed control's prior exception disappears from the summary | Fixed. `rollforward.diff` counts every prior control with an exception, once, and the dropped ones apart (`prior_exceptions_dropped`). `test_a_control_dropped_this_year_keeps_its_prior_exception_in_the_count` |
+| F4 | P2 | A late draft save can overwrite the invitation's submitted answers | Fixed. `save_draft` rereads the invitation under the row lock `submit` takes and refuses a link that has closed. `LateWriteTests` |
+| F5 | P2 | Revocation and submission can both record success | Fixed. `revoke` decides under the same lock, is refused once the vendor has submitted, and records a withdrawal only when it withdrew the link. `LateWriteTests` |
+
+F4 and F5 are tested by replaying the losing request from the row as it read
+it before the other request committed, on SQLite and PostgreSQL, and by
+checking that both writes take the row lock (PostgreSQL only, in CI). Two
+requests were not run against each other.
+
+---
+
 ## Deferred and accepted
 
 Every finding that is not fixed, and every decision the reviews name as
@@ -607,6 +636,17 @@ Confirmed and not reopened by that review, status today:
   asks for both keys on `--trust`, because the key that signed the file list
   travels inside the bundle. The failure names both keys and the command.
 
+### From the 0.9.5oj review
+
+- F1, the part left as it is: an auditor issued only this year's package
+  still reads the name and id of the package it was rolled forward from.
+  The sealed manifest names its predecessor (manifest version 4,
+  `package.prior`) and that auditor downloads it, so withholding the two
+  fields from the API alone would hide nothing. Keeping the predecessor from
+  such a reader needs a manifest that carries its digest without its name, a
+  new manifest version that changes what management signs; it waits for a
+  decision of its own.
+
 ---
 
 ## Re-verifying
@@ -632,6 +672,7 @@ The test modules that lock each review:
 | 0.9.5h | `accounts/tests_review_095h.py`, `attestations/tests_pbc.py`, `attestations/tests_review_fixes.py`, `documents/tests.py`, `vendors/tests_questionnaire.py` |
 | 0.9.5i | `accounts/tests_review_095i.py`, `tools/validate.py` (backup script rule) |
 | 0.9.5oc | each app's `tests_review_095oc*.py`, `attestations/tests_seals_095oc.py`, `compliance/tests_responsibility_095oc.py`, `accounts/tests_saml.py`, `calendar_app/tests.py`, `e2e/tests/` (account-lookup, auth-client, auth-session, calendar-span, risk-link, tab-title), `tools/validate.py` (pinned actions, worker and beat secrets), the compose job in `.github/workflows/ci.yml` |
+| 0.9.5oj | `attestations/tests.py` (`DisclosureBoundaryTests`), `attestations/tests_rollforward.py`, `vendors/tests_questionnaire.py` (`LateWriteTests`) |
 
 Rows that no test in the tree locks, for a reader who wants to add one: 0.9.0
 H-6 and H-14 (a rotating `X-Forwarded-For` against a throttle), H-8

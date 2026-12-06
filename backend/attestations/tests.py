@@ -315,10 +315,14 @@ class DisclosureBoundaryTests(PackageTestBase):
         self.assertEqual(r.status_code, 201)
         row = PackageControl.objects.get(package_id=own.data["id"], control=self.tree.c1)
 
-        self.assertEqual(
-            [s["document"] for s in r.data["skipped"]], ["Hidden evidence"])
+        # One skip, against the control; the hidden document is counted, never named (review 2026-12-06, F2).
+        self.assertEqual(r.data["skipped"],
+                         [{"control": self.tree.c2.control_id, "reason": "not visible to you"}])
+        self.assertNotIn("Hidden evidence", json.dumps(r.data))
+        self.assertNotIn(str(hidden.pk), [str(v) for s in r.data["skipped"] for v in s.values()])
         self.assertTrue(PackageEvidence.objects.filter(
             package_control=row, document=self.doc).exists())
+        self.assertFalse(PackageEvidence.objects.filter(document=hidden).exists())
 
         other_row = PackageControl.objects.get(package_id=own.data["id"], control=self.tree.c2)
         ok = c.post("/api/package-evidence/",
@@ -329,6 +333,16 @@ class DisclosureBoundaryTests(PackageTestBase):
                         {"package_control": other_row.pk, "document": hidden.pk}, format="json")
         self.assertEqual(denied.status_code, 403)
         self.assertEqual(PackageEvidence.objects.count(), before)
+
+        # Rolling the package forward meets the same hidden document and reports it the same way.
+        sealed = c.post(f"/api/evidence-packages/{own.data['id']}/seal/", {"assertion": ASSERTION}, format="json")
+        self.assertEqual(sealed.status_code, 200, sealed.data)
+        rolled = c.post(f"/api/evidence-packages/{own.data['id']}/roll_forward/", {}, format="json")
+        self.assertEqual(rolled.status_code, 201, rolled.data)
+        self.assertEqual(rolled.data["skipped"],
+                         [{"control": self.tree.c2.control_id, "reason": "not visible to you"}])
+        self.assertNotIn("Hidden evidence", json.dumps(rolled.data, default=str))
+        self.assertFalse(PackageEvidence.objects.filter(document=hidden).exists())
 
     def test_a_narrow_packager_cannot_read_other_peoples_packages(self):
         narrow_role = Role.objects.create(name="Narrow frameworks 2", can_manage_frameworks=True)
