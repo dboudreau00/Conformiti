@@ -48,7 +48,7 @@ export function LeadSchedule({ frameworks, readiness, controls, onRetry }) {
   const rows = known ? frameworks : [];
 
   return (
-    <Panel className="sched-panel flex h-full min-w-0 flex-col">
+    <Panel className="sched-panel overflow-hidden flex h-full min-w-0 flex-col">
       <PanelHeader title="Lead schedule" meta={known ? `${rows.length} ${rows.length === 1 ? "framework" : "frameworks"}` : null} />
       {!known ? (
         <LoadError what="Framework figures" onRetry={onRetry} />
@@ -90,8 +90,8 @@ export function LeadSchedule({ frameworks, readiness, controls, onRetry }) {
                 </thead>
                 <tbody>
                   {rows.slice(0, n).map((f) => (
-                    <tr key={f.id ?? f.key} className="transition-colors duration-150 ease-out hover:bg-ink/[0.025]">
-                      <th scope="row" className="h-[46px] border-t border-line py-3 pl-5 pr-3 text-left font-normal">
+                    <tr key={f.id ?? f.key} className="transition-colors duration-150 ease-out hover:bg-accent/[0.05] focus-within:bg-accent/[0.05]">
+                      <th scope="row" className="h-[46px] border-t border-line py-2.5 pl-5 pr-3 text-left font-normal">
                         <Link
                           to={`/controls?framework=${encodeURIComponent(f.key)}`}
                           className="block break-words text-sm font-bold leading-[18px] tracking-[-0.005em] text-ink underline-offset-[3px] hover:underline"
@@ -105,7 +105,7 @@ export function LeadSchedule({ frameworks, readiness, controls, onRetry }) {
                             value={f.by_status?.implemented || 0}
                             pending={f.by_status?.in_progress || 0}
                             total={f.applicable}
-                            height={8}
+                            height={5}
                             className="mt-2 w-48 max-w-full"
                             ariaLabel={`${f.name}: implemented share of applicable controls`}
                           />
@@ -116,15 +116,19 @@ export function LeadSchedule({ frameworks, readiness, controls, onRetry }) {
                       <td className={cn(CELL, "border-t border-line")}>{num(f.by_status?.in_progress)}</td>
                       <td className={cn(CELL, "border-t border-line")}>{num(f.by_status?.not_started)}</td>
                       <td className={cn(CELL, "border-t border-line")}>{num(f.with_evidence)}</td>
-                      <td className={cn(CELL, "border-t border-line")}>{num(f.score)}</td>
+                      <td className={cn(CELL, "border-t border-line")}>
+                        <span className="inline-block min-w-10 rounded-md bg-accent/10 px-2 py-1 text-center font-semibold text-accent">
+                          {num(f.score)}
+                        </span>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
                 <tfoot>
-                  <tr className="bg-surface-2/50 font-semibold">
+                  <tr className="bg-surface-2/80 font-semibold">
                     <th
                       scope="row"
-                      className="h-[46px] border-b-4 border-t border-double border-b-ink/70 border-t-ink/70 py-1 pl-5 pr-3 text-left font-normal"
+                      className="h-[46px] border-t border-line-strong py-2 pl-5 pr-3 text-left font-normal"
                     >
                       <span className="block text-[13px] font-semibold leading-[18px] text-ink">Total</span>
                       <Sub total={controls.total} notApplicable={controls.by_status?.not_applicable || 0} />
@@ -134,7 +138,9 @@ export function LeadSchedule({ frameworks, readiness, controls, onRetry }) {
                     <TotalCell>{num(controls.by_status?.in_progress)}</TotalCell>
                     <TotalCell>{num(controls.by_status?.not_started)}</TotalCell>
                     <TotalCell>{num(controls.with_evidence)}</TotalCell>
-                    <TotalCell className="font-bold text-accent">{num(readiness.score)}</TotalCell>
+                    <TotalCell className="font-bold text-accent">
+                      <span className="inline-block min-w-10 text-center">{num(readiness.score)}</span>
+                    </TotalCell>
                   </tr>
                 </tfoot>
               </table>
@@ -148,6 +154,6 @@ export function LeadSchedule({ frameworks, readiness, controls, onRetry }) {
 
 function TotalCell({ children, className }) {
   return (
-    <td className={cn(CELL, "border-b-4 border-t border-double border-b-ink/70 border-t-ink/70 font-medium", className)}>{children}</td>
+    <td className={cn(CELL, "border-t border-line-strong font-medium", className)}>{children}</td>
   );
 }

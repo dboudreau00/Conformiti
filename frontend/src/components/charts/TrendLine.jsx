@@ -75,6 +75,9 @@ export function TrendLine({ points, tone = "accent", height = 96, className, ari
             transition={{ duration: 0.7, ease: [0.23, 1, 0.32, 1] }}
           />
         ) : null}
+        {showValues && cell >= 20 ? coords.slice(0, -1).map((point, index) => (
+          <circle key={index} cx={point.x} cy={point.y} r={2.5} fill={toneVar(tone)} />
+        )) : null}
         {/* The latest month is the one marked: ringed in the page colour so it stands off the line. */}
         {coords.length ? (
           <motion.circle
@@ -92,7 +95,7 @@ export function TrendLine({ points, tone = "accent", height = 96, className, ari
       </svg>
       <div className="mt-1 grid" style={{ gridTemplateColumns: `repeat(${pts.length || 1}, minmax(0, 1fr))` }} aria-hidden="true">
         {pts.map((p, i) => (
-          <span key={`${p.label}-${i}`} className="whitespace-nowrap text-center font-mono text-[10px] text-faint">
+          <span key={`${p.label}-${i}`} className="whitespace-nowrap text-center font-mono text-[11px] text-faint">
             {p.label}
             {showValues ? <span className="tabular block text-muted">{`${p.value}${unit}`}</span> : null}
           </span>

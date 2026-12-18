@@ -29,6 +29,7 @@ export const ACCENT_PRESETS = ACCENT_PACKS.map((a) => ({ name: a.name, hex: a.he
 
 const LEGACY_THEMES = { blazor: "nimbus", "blazor-dark": "obsidian" };
 const K_THEME = "theme";
+const K_NEON = "neon";
 const K_ACCENT = "accent";
 const EVENT = "conformiti:theme";
 
@@ -117,9 +118,18 @@ function paintChrome() {
   if (bar && isTriple(bg)) bar.setAttribute("content", tripleToHex(bg));
 }
 
+// The glow is on unless this browser has switched it off.
+const getNeon = () => store.get(K_NEON) !== "off";
+
+function setNeon(enabled) {
+  store.set(K_NEON, enabled ? "on" : "off");
+  apply();
+}
+
 function apply() {
   const root = document.documentElement;
   root.setAttribute("data-theme", getTheme());
+  root.dataset.neon = getNeon() ? "on" : "off";
   const accent = getAccent();
   if (isHex(accent)) {
     const [r, g, b] = hexToRgb(accent);
@@ -170,15 +180,18 @@ export function initTheme() {
 }
 
 export function useTheme() {
-  const [state, setState] = useState(() => ({ theme: getTheme(), accent: getAccent() }));
+  const [state, setState] = useState(() => ({ theme: getTheme(), accent: getAccent(), neon: getNeon() }));
   useEffect(() => {
-    const sync = () => setState({ theme: getTheme(), accent: getAccent() });
+    const sync = () => setState({ theme: getTheme(), accent: getAccent(), neon: getNeon() });
     window.addEventListener(EVENT, sync);
-    window.addEventListener("storage", sync);
+    const onStorage = ({ key }) => {
+      if (key === null || [K_THEME, K_ACCENT, K_NEON].includes(key)) apply();
+    };
+    window.addEventListener("storage", onStorage);
     return () => {
       window.removeEventListener(EVENT, sync);
-      window.removeEventListener("storage", sync);
+      window.removeEventListener("storage", onStorage);
     };
   }, []);
-  return { ...state, isDark: isDark(state.theme), setTheme, setAccent, toggleMode };
+  return { ...state, isDark: isDark(state.theme), setTheme, setAccent, setNeon, toggleMode };
 }

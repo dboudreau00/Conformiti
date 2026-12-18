@@ -73,7 +73,7 @@ export function TopBar({ onSignOut }) {
             aria-keyshortcuts="Control+K Meta+K"
             title={`Search (${MAC ? "Cmd" : "Ctrl"} K)`}
             className={cn(
-              "glass flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line text-faint",
+              "glass flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line text-muted min-[1181px]:rounded-lg",
               "transition-colors duration-150 ease-out hover:border-accent/60 hover:text-ink",
               "min-[1181px]:mx-1 min-[1181px]:w-[180px] min-[1181px]:min-w-[180px] min-[1181px]:max-w-[288px] min-[1181px]:flex-1 min-[1181px]:justify-start min-[1181px]:gap-2.5 min-[1181px]:px-4 min-[1181px]:text-left"
             )}
@@ -82,7 +82,7 @@ export function TopBar({ onSignOut }) {
             <span className="sr-only min-[1181px]:not-sr-only min-[1181px]:min-w-0 min-[1181px]:flex-1 min-[1181px]:truncate min-[1181px]:text-[13px]">
               Search
             </span>
-            <kbd className="hidden shrink-0 font-mono text-[10px] font-medium leading-4 text-faint min-[1181px]:inline-block" aria-hidden="true">
+            <kbd className="hidden shrink-0 rounded border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] font-medium leading-4 text-faint min-[1181px]:inline-block" aria-hidden="true">
               {MAC ? "Cmd K" : "Ctrl K"}
             </kbd>
           </button>

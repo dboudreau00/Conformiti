@@ -37,9 +37,9 @@ export function PanelHeader({ title, meta, children, className, inline = false }
   const metaNode = meta === null || meta === undefined || meta === false || meta === ""
     ? null
     : caption ? <Label className="font-normal">{meta}</Label> : meta;
-  const heading = title ? <h2 className="text-[15px] font-bold tracking-[-0.005em] text-ink">{title}</h2> : null;
+  const heading = title ? <h2 className="text-base font-bold tracking-[-0.015em] text-ink">{title}</h2> : null;
   return (
-    <header className={cn("flex items-center gap-4 border-b border-line px-5 py-4", title ? "justify-between" : "justify-end", className)}>
+    <header className={cn("flex items-center gap-3 border-b border-line px-5 py-3.5", title ? "justify-between" : "justify-end", className)}>
       {inline ? (
         <div className="flex items-baseline gap-3">
           {heading}

@@ -278,8 +278,9 @@ body {
 @layer components {
   .input {
     @apply h-9 w-full rounded-lg border border-line bg-surface px-3 text-[13px] text-ink placeholder:text-faint;
-    @apply transition-colors duration-150 ease-out focus:border-accent focus:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:opacity-60;
+    @apply transition-colors duration-150 ease-out focus:border-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 disabled:opacity-60;
   }
+  .input:enabled:hover:not(:focus) { border-color: rgb(var(--line-strong)); }
   .input-sm { @apply h-8 text-xs px-2.5; }
   /* The arrow is two gradients in --muted, so it follows the theme pack (a data-URI image cannot read a token). */
   select.input { @apply pr-8 appearance-none bg-no-repeat;
@@ -410,6 +411,25 @@ body {
 :root:not([data-theme^="conformiti"]) .lit-ring { display: none; }
 :root:not([data-theme^="conformiti"]) .lit-body { background-color: transparent; }
 
+/* Neon effects are on by default. Switched off in Appearance, the Conformiti packs trade the moving rim and meter
+   lights for a static edge. Keyed on "off" so a page that never set the attribute keeps the effects. */
+:root[data-theme^="conformiti"][data-neon="off"] {
+  --fx: 0;
+  --glass: 0.96;
+  --chrome-alpha: 0.94;
+  --glow-alpha: 0.12;
+  --shadow-panel: 0 2px 5px rgb(var(--ink) / 0.025), 0 1px 0 rgb(var(--ink) / 0.035) inset;
+}
+:root[data-neon="off"] :is(.lit-halo, .lit-ring, .meter-head) { display: none; }
+:root[data-theme^="conformiti"][data-neon="off"] .lit {
+  background: linear-gradient(135deg, rgb(var(--accent) / 0.55), rgb(var(--line)) 62%);
+  box-shadow: var(--shadow-panel);
+}
+:root[data-theme^="conformiti"][data-neon="off"] .lit-body {
+  background: linear-gradient(140deg, rgb(var(--accent) / 0.11), transparent 65%), rgb(var(--surface));
+}
+:root[data-neon="off"] .hero-score { text-shadow: none; }
+
 /* A meter's lit end: a bright bead where the fill stops. Effects packs only. */
 .meter-head {
   position: absolute;
@@ -436,8 +456,8 @@ body {
    ========================================================================== */
 .dash { container-type: inline-size; }
 /* The readiness score: as large as the dashboard's width allows, lit from behind in the Conformiti packs. */
-.hero-score { font-size: clamp(60px, 7.2cqi, 104px); text-shadow: 0 0 60px var(--glow-a); }
-.dash-lead { display: grid; gap: 1.25rem; }
+.hero-score { font-size: clamp(60px, 5.6cqi, 84px); text-shadow: 0 0 60px var(--glow-a); }
+.dash-lead { display: grid; gap: 1rem; }
 .dash-cells { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
 .dash-atlas { display: grid; gap: 1.25rem; }
 .dash-atlas-side { max-width: 640px; }
@@ -451,7 +471,7 @@ body {
   .dash-cells { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @container (min-width: 1040px) {
-  .dash-lead { grid-template-columns: clamp(284px, 30%, 320px) minmax(0, 1fr); }
+  .dash-lead { grid-template-columns: clamp(304px, 26%, 368px) minmax(0, 1fr); }
   .dash-cells { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @container (min-width: 1190px) {
@@ -486,7 +506,7 @@ body {
 }
 @container (min-width: 860px) {
   .sched {
-    --sc-pad: 0.75rem; --sc-min: 832px;
+    --sc-pad: 0.625rem; --sc-min: 832px;
     --sc-1: 104px; --sc-2: 112px; --sc-3: 96px; --sc-4: 96px; --sc-5: 100px; --sc-6: 108px;
   }
 }

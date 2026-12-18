@@ -101,6 +101,16 @@ test.describe("dashboard", () => {
     await expect(queue.getByRole("button", { name: label, exact: true })).toHaveCount(0);
   });
 
+  test("the section links beside the title bring their panel into view", async ({ page }) => {
+    const sections = page.getByRole("navigation", { name: "Dashboard sections" });
+    for (const [name, id] of [["Coverage atlas", "coverage-atlas"], ["Calendar", "compliance-calendar"],
+                              ["Review queue", "review-queue"]]) {
+      await sections.getByRole("link", { name, exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(`#${id}$`));
+      await expect(page.locator(`#${id}`)).toBeInViewport();
+    }
+  });
+
   test("the evidence coverage meter is populated", async ({ page }) => {
     await expect(page.getByRole("progressbar", { name: /evidence coverage/i })).toBeVisible();
     // The seed links documents to controls, so a count of zero means the summary lost its figures.

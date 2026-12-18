@@ -110,6 +110,9 @@ The page's own title opens the page, under the bar.
   colours. Choosing one recolours the page at once and the menu stays open so
   a pack and an accent can be tried together. Theme and accent are remembered
   per browser; a custom accent colour and **Reset** are on the Settings page.
+  With either Conformiti pack the menu ends with **Neon effects**, on by
+  default: off, the glow and the moving edge light give way to a still edge,
+  in this browser only.
 - **Notification bell** and the **account menu**: your name and role, the
   workspace you are working in where it is not the installation's default (a
   superuser who has switched into another organisation's workspace is always
@@ -140,7 +143,8 @@ the readiness bands (Ready, Nearly there, At risk, Not ready), beside the
 **lead schedule**. Under them, **Needs attention**, then the **coverage
 atlas**, the compliance calendar and "Reviews coming up". A panel that
 cannot be loaded says so and offers a retry, and the rest of the page still
-shows.
+shows. Beside the page's title, **Coverage atlas**, **Calendar** and **Review
+queue** bring those panels into view (not on a phone-sized screen).
 
 **Lead schedule.** One row per framework: its name and version, how many
 controls it has and how many of those are marked not applicable, then
@@ -184,9 +188,9 @@ while the rest dim a little. There are no lines between squares.
 fall due in the next 30 days and a link to the review queue. *Risk posture*
 gives open, mitigating and accepted risks and how many are overdue. *Evidence
 coverage* gives the share of controls with at least one document linked, as a
-bar. *Documents* gives how many are on file and how
-many are approved, in review and expired. A figure whose source could not be
-loaded shows a dash, not a zero.
+bar, and a link to the Controls page. *Documents* gives how many are on file
+and how many are approved, in review and expired. A figure whose source could
+not be loaded shows a dash, not a zero.
 
 The compliance calendar (filter by Review / Audit / Task / Other, click a day
 for details, arrows for other months) and "Reviews coming up" with **Mark

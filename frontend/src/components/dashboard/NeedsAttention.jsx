@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { ArrowUpRightIcon } from "lucide-react";
+import { ArrowUpRightIcon, CalendarClockIcon, FolderOpenIcon, PaperclipIcon, ShieldAlertIcon } from "lucide-react";
 import { cn } from "../../utils/cn.js";
 import { TONE_TEXT } from "../../utils/tone.js";
 import { Badge } from "../ui/Badge.jsx";
@@ -9,10 +9,13 @@ import { Label, Panel, PanelHeader } from "../ui/Panel.jsx";
 const BIG = "tabular text-[32px] font-extrabold leading-none tracking-[-0.03em]";
 const UNKNOWN = "Unavailable";
 
-function Cell({ label, children }) {
+function Cell({ label, icon: Icon, children }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1.5 bg-surface p-4 sm:p-5">
-      <Label>{label}</Label>
+    <div className="flex min-w-0 flex-col gap-1.5 bg-surface px-5 py-4">
+      <Label className="mb-1 flex items-center gap-2 text-[13px] text-muted">
+        <Icon className="h-4 w-4 text-faint" aria-hidden="true" />
+        {label}
+      </Label>
       {children}
     </div>
   );
@@ -43,7 +46,7 @@ export function NeedsAttention({ overdue, due30, risks, controls, docs, docTotal
     <Panel className="min-w-0 overflow-hidden">
       <PanelHeader title="Needs attention" />
       <div className="dash-cells bg-line">
-        <Cell label="Reviews overdue">
+        <Cell icon={CalendarClockIcon} label="Reviews overdue">
           <div className="flex items-baseline gap-2">
             <span className={cn(BIG, overdue > 0 ? cn(TONE_TEXT.danger, "drop-shadow-[0_0_14px_rgb(var(--danger)/calc(var(--fx)*0.55))]") : "text-ink")}>
               {overdue ?? "-"}
@@ -56,7 +59,7 @@ export function NeedsAttention({ overdue, due30, risks, controls, docs, docTotal
           <ArrowLink href="#review-queue">Open the review queue</ArrowLink>
         </Cell>
 
-        <Cell label="Risk posture">
+        <Cell icon={ShieldAlertIcon} label="Risk posture">
           {risks ? (
             <>
               <div className="flex items-baseline gap-2">
@@ -78,7 +81,7 @@ export function NeedsAttention({ overdue, due30, risks, controls, docs, docTotal
           )}
         </Cell>
 
-        <Cell label="Evidence coverage">
+        <Cell icon={PaperclipIcon} label="Evidence coverage">
           {controls ? (
             <>
               <div className="flex items-baseline gap-2">
@@ -88,13 +91,14 @@ export function NeedsAttention({ overdue, due30, risks, controls, docs, docTotal
                 </span>
               </div>
               <Meter value={withEvidence} total={total} className="mt-1" delay={0.1} ariaLabel="Evidence coverage" />
+              <ArrowLink to="/controls">View controls</ArrowLink>
             </>
           ) : (
             <p className="text-xs text-muted">{UNKNOWN}</p>
           )}
         </Cell>
 
-        <Cell label="Documents">
+        <Cell icon={FolderOpenIcon} label="Documents">
           <div className="flex items-baseline gap-2">
             <span className={cn(BIG, "text-ink")}>{docTotal ?? "-"}</span>
             <span className="text-xs text-muted">on file</span>

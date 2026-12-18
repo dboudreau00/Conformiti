@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { TrendingDownIcon, TrendingUpIcon } from "lucide-react";
+import { CalendarDaysIcon, Grid2X2Icon, ListChecksIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
 import api from "../api/client.js";
 import { TrendLine } from "../components/charts/TrendLine.jsx";
 import { ComplianceCalendar } from "../components/dashboard/ComplianceCalendar.jsx";
@@ -121,8 +121,24 @@ export default function Dashboard({ me }) {
 
   // max-md:overflow-x-clip: on a phone nothing here may widen the page.
   return (
-    <PanelTransition className="max-md:overflow-x-clip">
-      <Stack className="dash grid grid-cols-12 gap-5">
+    <PanelTransition
+      className="max-md:overflow-x-clip"
+      actions={
+        <nav aria-label="Dashboard sections" className="hidden items-center gap-1 sm:flex">
+          {[
+            ["coverage-atlas", "Coverage atlas", Grid2X2Icon],
+            ["compliance-calendar", "Calendar", CalendarDaysIcon],
+            ["review-queue", "Review queue", ListChecksIcon],
+          ].map(([id, label, Icon]) => (
+            <a key={id} href={`#${id}`} className="flex items-center gap-2 rounded-lg px-3 py-2 text-[13px] font-semibold text-muted hover:bg-surface-2 hover:text-ink">
+              <Icon className="h-4 w-4" aria-hidden="true" />
+              {label}
+            </a>
+          ))}
+        </nav>
+      }
+    >
+      <Stack className="dash grid grid-cols-12 gap-4">
         {failed.length ? (
           <StackItem className="col-span-12">
             <div className="notice notice-warn flex flex-wrap items-center justify-between gap-3" role="status">
@@ -134,7 +150,7 @@ export default function Dashboard({ me }) {
 
         <StackItem className="col-span-12">
           <div className="dash-lead">
-            <Panel lit className="h-full min-w-0" bodyClassName="dash-ready flex h-full min-w-0 flex-col justify-between p-5 sm:p-6">
+            <Panel lit className="h-full min-w-0" bodyClassName="dash-ready flex h-full min-w-0 flex-col justify-between p-5">
               {readiness ? (
                 <>
                   <div>
@@ -161,7 +177,7 @@ export default function Dashboard({ me }) {
                     {trendPoints.length >= 2 ? (
                       <TrendLine
                         points={trendPoints}
-                        height={72}
+                        height={62}
                         showValues
                         unit={scored ? "" : "%"}
                         ariaLabel={`Readiness trend over the last ${trendPoints.length} months`}
@@ -218,22 +234,26 @@ export default function Dashboard({ me }) {
         </StackItem>
 
         <StackItem className="col-span-12">
-          <CoverageAtlas
-            data={atlas.data}
-            loading={atlas.loading}
-            error={atlas.error}
-            onRetry={() => setAtlasTry((n) => n + 1)}
-          />
+          <div id="coverage-atlas" tabIndex={-1} className="scroll-mt-20">
+            <CoverageAtlas
+              data={atlas.data}
+              loading={atlas.loading}
+              error={atlas.error}
+              onRetry={() => setAtlasTry((n) => n + 1)}
+            />
+          </div>
         </StackItem>
 
         <StackItem className="dash-span-8 col-span-12">
-          <ComplianceCalendar refreshKey={version} me={me} onChanged={load} />
+          <div id="compliance-calendar" tabIndex={-1} className="h-full scroll-mt-20">
+            <ComplianceCalendar refreshKey={version} me={me} onChanged={load} />
+          </div>
         </StackItem>
 
         <StackItem className="dash-span-4 col-span-12">
           {/* #review-queue is the target of NeedsAttention's "Open the review queue" link. The queue is not drawn until
               reviews have loaded: given nothing, it claims there is nothing left to review. */}
-          <div id="review-queue" className="h-full">
+          <div id="review-queue" tabIndex={-1} className="h-full scroll-mt-20">
             {reviews ? (
               <ReviewQueue me={me} reviews={reviews} onChanged={load} />
             ) : (

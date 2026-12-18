@@ -314,6 +314,38 @@ test.describe("appearance", () => {
     await page.waitForTimeout(150);
     expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("nimbus");
   });
+
+  test("neon effects start on, switch off from the top bar menu, stay off after a reload, and only the Conformiti packs offer them", async ({ page }) => {
+    const effects = () => page.evaluate(() => ({
+      neon: document.documentElement.dataset.neon,
+      fx: getComputedStyle(document.documentElement).getPropertyValue("--fx").trim(),
+    }));
+    const reload = async () => {
+      await page.reload();
+      await page.waitForLoadState("networkidle");
+    };
+    await page.evaluate(() => { localStorage.setItem("theme", "conformiti"); localStorage.removeItem("neon"); });
+    await reload();
+    expect(await effects(), "a browser that never chose starts with the effects on").toEqual({ neon: "on", fx: "1" });
+
+    await appearanceButton(page).click();
+    const neon = page.getByRole("menuitemcheckbox", { name: "Neon effects" });
+    await expect(neon).toHaveAttribute("aria-checked", "true");
+    await neon.click();
+    await expect.poll(effects).toEqual({ neon: "off", fx: "0" });
+
+    await reload();
+    expect(await effects()).toEqual({ neon: "off", fx: "0" });
+    await appearanceButton(page).click();
+    await expect(neon).toHaveAttribute("aria-checked", "false");
+    await page.keyboard.press("Escape");
+
+    await page.evaluate(() => localStorage.setItem("theme", "nimbus"));
+    await reload();
+    await appearanceButton(page).click();
+    await expect(page.getByRole("menuitemradio", { name: /Nimbus/ })).toBeVisible();
+    await expect(neon).toHaveCount(0);
+  });
 });
 
 test.describe("multi-factor authentication", () => {

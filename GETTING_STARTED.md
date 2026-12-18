@@ -118,14 +118,17 @@ and the rest dim. Press **Enter** to pin it and read its place card (status,
 readiness score, *Also answers*, **Open control**); **Esc** lets go. ✓ The
 compliance calendar with Review/Audit/Task/Other filters; click a day to
 list its items. ✓ "Reviews coming up" with **Mark reviewed** (managers/owners
-only).
+only). ✓ **Coverage atlas**, **Calendar** and **Review queue** beside the page
+title bring those panels into view.
 
 ### 2 · Theme packs
 Top bar → **Appearance** → try **Conformiti** (the default), **Conformiti
 Light**, **Audit Ledger**, **Nimbus**, **Ledger Dark**, **Obsidian**, then pick
 an accent. ✓ Every surface, chart and badge
 recolours instantly and the choice survives a reload. Account menu → Settings
-→ Appearance also offers a custom accent colour.
+→ Appearance also offers a custom accent colour. Back on **Conformiti**, switch
+**Neon effects** off at the foot of the menu: ✓ the glow and the moving edge
+light stop, and stay off after a reload.
 
 ### 3 · Analytics
 ✓ Share implemented, overall and by framework (SOC 2, ISO 27001, PCI DSS), control and document

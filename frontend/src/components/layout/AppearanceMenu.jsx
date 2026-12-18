@@ -6,7 +6,7 @@ import { Label } from "../ui/Panel.jsx";
 import { Menu, MenuItem, Popover } from "../ui/Popover.jsx";
 
 export function AppearanceMenu() {
-  const { theme, accent, setTheme, setAccent } = useTheme();
+  const { theme, accent, neon, setTheme, setAccent, setNeon } = useTheme();
   const activeTheme = THEME_PACKS.find((t) => t.id === theme) ?? THEME_PACKS.find((t) => t.id === DEFAULT_THEME);
   const activeAccent = ACCENT_PACKS.find((a) => a.id === accent);
   const accentName = activeAccent ? activeAccent.name : "Custom";
@@ -103,6 +103,16 @@ export function AppearanceMenu() {
             ) : null}
           </div>
         </div>
+        {theme.startsWith("conformiti") ? (
+          <div className="border-t border-line p-1.5">
+            <MenuItem role="menuitemcheckbox" aria-checked={neon} onClick={() => setNeon(!neon)}>
+              Neon effects
+              <span aria-hidden="true" className={cn("ml-auto flex h-5 w-9 rounded-full p-0.5", neon ? "bg-accent" : "bg-line-strong")}>
+                <span className={cn("h-4 w-4 rounded-full transition-transform", neon ? "translate-x-4 bg-accent-ink" : "bg-ink")} />
+              </span>
+            </MenuItem>
+          </div>
+        ) : null}
       </Menu>
     </Popover>
   );

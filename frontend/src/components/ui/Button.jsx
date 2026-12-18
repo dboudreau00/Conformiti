@@ -21,12 +21,9 @@ const VARIANTS = {
 
 const SIZES = {
   sm: "h-7 px-2.5 text-xs gap-1.5 rounded-md",
-  md: "h-9 px-3.5 text-xs gap-2 rounded-lg",
-  lg: "h-11 px-5 text-xs gap-2 rounded-lg",
+  md: "h-9 px-3.5 text-[13px] gap-2 rounded-lg",
+  lg: "h-11 px-5 text-sm gap-2 rounded-lg",
 };
-
-// Page and dialog actions are set in small capitals; a small button in a row and a ghost button read as plain words.
-const CAPS = "uppercase tracking-[0.08em]";
 
 export const Button = forwardRef(function Button(
   { variant = "secondary", size = "md", icon, busy = false, disabled, className, children, type = "button", ...rest },
@@ -46,7 +43,6 @@ export const Button = forwardRef(function Button(
         "disabled:cursor-not-allowed disabled:opacity-50",
         VARIANTS[variant] || VARIANTS.secondary,
         SIZES[size] || SIZES.md,
-        size !== "sm" && variant !== "ghost" && CAPS,
         className
       )}
       {...rest}

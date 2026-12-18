@@ -11,6 +11,7 @@
     t = LEGACY[t] || t;
     if (THEMES.indexOf(t) < 0) t = "conformiti";
     root.setAttribute("data-theme", t);
+    root.dataset.neon = localStorage.getItem("neon") === "off" ? "off" : "on";
     var a = localStorage.getItem("accent") || "";
     if (ACCENTS.indexOf(a) >= 0) {
       root.setAttribute("data-accent", a);

@@ -511,8 +511,11 @@ section.
 Six theme packs: **Conformiti** (the default, dark) and **Conformiti Light**,
 lit from behind with translucent panels and a glow where the accent marks
 progress or the current place, and the flat Audit Ledger, Nimbus, Ledger Dark
-and Obsidian. Four accent packs and a custom accent colour, applied before
-first paint and remembered per browser. The two typefaces (Nunito Sans,
+and Obsidian. **Neon effects**, a switch at the foot of the Appearance menu,
+is on by default; turned off, the two Conformiti packs keep a still edge
+instead of the glow and the moving light, in that browser. Four accent packs
+and a custom accent colour, applied before first paint and remembered per
+browser. The two typefaces (Nunito Sans,
 JetBrains Mono) ship with the app, so no font is fetched from a third party,
 and motion stops when the system asks for reduced motion.
 Keyboard-accessible throughout: a *Skip to content* link first, and every menu opens, moves and closes from the keyboard.
