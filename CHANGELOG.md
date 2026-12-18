@@ -11,6 +11,31 @@ says what changed and what to expect on upgrade.
 
 ---
 
+## [0.9.5ok], 2026-12-18
+
+A rework of the dashboard and the interface around it, and a switch for the Conformiti packs' glow. Frontend only: no migration, and no API change.
+
+**On upgrade.**
+- No migration, and no stored data changes.
+- Rebuild (`docker compose up -d --build`) or pull the new images. The README's Upgrading section has the full sequence.
+- The glow stays on: a browser that has not touched the new switch keeps the look it had.
+
+**Added.**
+- **Neon effects**, a switch at the foot of the Appearance menu with Conformiti or Conformiti Light. Turned off, the glow, the moving edge light and the bright end of each meter give way to a still edge. It is on by default and remembered per browser, as the theme is. The four flat packs do not offer it.
+- Beside the Dashboard's title, **Coverage atlas**, **Calendar** and **Review queue** bring those panels into view (not on a phone-sized screen).
+- *Evidence coverage* under Needs attention links to the Controls page, as its three neighbours link to theirs.
+
+**Changed.**
+- Each framework's *Readiness* in the lead schedule sits in a tinted pill, so the column reads apart from the counts. The total row is set off by a firmer rule and a shaded band instead of a double underline, and the progress lines are thinner.
+- Needs attention gives each cell an icon beside its name.
+- The readiness trend marks every month with a dot, not only the latest, and its month labels are a size larger.
+- The readiness score is smaller at its largest (84 pixels, was 104) and the readiness card is wider.
+- Page titles are a little smaller (32 pixels, was 36) with less space around them, and panel headings a little larger.
+- Buttons are set in ordinary case: medium and large buttons dropped their small capitals, and their text is a size larger.
+- The current tab has a tinted background as well as its underline, and inactive tabs are a shade stronger.
+- On a wide screen the search field has squared corners and its shortcut sits in a small key outline.
+- Text fields show a stronger border on hover and a softer, wider focus ring.
+
 ## [0.9.5oj], 2026-12-06
 
 What an engineering review of 0.9.5oi found in the audit packages and the vendor questionnaire, closed (REVIEWS.md, 0.9.5oj review): restricted document names in the skipped-evidence notice, a year-over-year count that lost exceptions, a predecessor link an auditor could not open, and two questionnaire transitions that could record contradicting outcomes. No migration.
