@@ -11,6 +11,83 @@ says what changed and what to expect on upgrade.
 
 ---
 
+## [0.9.5ol], 2026-12-24
+
+What a source review of 0.9.5ok found, closed (REVIEWS.md, 0.9.5ol review): four reviewers read the whole product and reported 76 defects, two of them high. 65 are fixed, nine fixed in part and two left as they are, each with the reasoning in REVIEWS.md. One migration.
+
+**On upgrade.**
+- One migration (governance 0005): meeting minutes gain the malware scanner's state. It adds four columns and changes no stored data.
+- A notification dismissed before this release comes back once if it is of a kind that recurs (a review that is overdue, a report that lapsed, the scanner being unreachable). From here a dismissal lasts until the notice next applies.
+- Rebuild (`docker compose up -d --build`) or pull the new images. The README's Upgrading section has the full sequence.
+
+**Security.**
+- Creating a folder accepted an owner from someone with only edit access on the parent. The owner of a folder manages it, so that person could name themselves owner of a new subfolder, move a document into it and delete it. Naming an owner on create now takes manage access, as changing one does.
+- A document that a sealed or withdrawn audit package holds as evidence could be deleted, alone or with a folder above it. The package kept its row and lost the file: its verification failed from then on and its export reported the evidence missing. The delete is now refused (HTTP 409) while a sealed or withdrawn package holds the document. A draft's evidence can still be deleted.
+- Changing a password on the Django admin's own "Change password" page, or with `manage.py changepassword`, ended no session and wrote no audit entry. Both now end the account's sessions and record the change, as every other way of setting a password does.
+- `POST /api/users/change_password/` checked the current password with no limit on attempts. It now shares the ten-a-minute limit of the routes that take the password as proof.
+- A workspace administrator could set the password, reset the two-factor and delete the account of a staff account that signs in to the Django admin. Those need an administrator who works across workspaces, as a superuser's account does.
+- An administrator could set their own password, or remove their own two-factor, through the user-management routes, which ask for no proof. Both are refused there and stay in Settings, which asks first. The Users page no longer offers them on your own row.
+- The audit entry of a write listed whatever names the request carried: names the record does not take were written as "set", and a run of them pushed the real fields off the end. The entry now names the fields the record took and counts the rest.
+- A failed single sign-on could write text of the caller's choosing to the audit trail (the provider's error description, or a SAML status message). Only a standard error code is recorded now. A vendor's draft saves on the public questionnaire write one entry an hour at most.
+- Files attached to meeting minutes were never re-scanned and their download skipped the quarantine check. They are swept with documents, versions and templates now, and a quarantined one is refused.
+- An id the caller may not see answered differently from one that does not exist: on list filters (`?folder=`, `?parent=`, `?document=`, `?package=`), when linking evidence to a control, when pointing a calendar event or a package at a document, and when naming a package's predecessor. Each now answers as for a missing id.
+- A Teams notification did not escape Markdown, so a name typed into the public questionnaire or an auditor's request could plant a link in the channel. Slack was already escaped.
+- The Django admin showed each workspace's Slack and Teams webhook URL in clear. The two fields are gone from that form.
+- An auditor could clear the assignee of a request they raised, taking it off the person working it. Who answers a request is now the organisation's to change.
+- An auditor named on a request kept hearing about it, in the feed and by email, after their grant was revoked or ran out.
+- More file types that Windows runs on a double click are refused on upload (among them `.xll`, `.ppam`, `.wsf`, `.lnk`, `.reg`, `.iso`), and an Office file whose macro part was renamed is refused by what the package declares.
+- The address a person returns to after single sign-on accepted a tab or a line break, which a browser's own parser drops. It is refused now.
+
+**Fixed.**
+- The vendor edit form stayed open when another vendor was chosen, holding the first vendor's details under the second one's name: saving wrote them onto the wrong vendor. Each vendor now gets its own form.
+- "Last tested" on a control and "Due date" on a risk saved on every change, so typing a year by hand saved the year 2 on the way to 2026. Both save when the field is left or Enter is pressed.
+- A file chosen for one meeting series was attached to minutes recorded under another.
+- A save that finished after the person had moved on reloaded the earlier selection: a slow upload put one folder's documents under another folder's name, and Packages, Vendors, Meetings and the responsibility matrix pulled the selection back.
+- A tab did not notice another tab switching workspace or signing in as someone else, and went on showing one while saving as the other. It starts over.
+- "Load more" on the audit log repeated entries written since the first page was read.
+- Dates of moments (when a package was sealed, when a grant ends, a last sign-in) showed the server's day, which for a reader west of it is tomorrow. They show the reader's day, as the Vendors page already did.
+- A long PDF kept every page drawn at full resolution, which for a hundred pages is gigabytes. Pages off screen now release their pixels.
+- "Compute digest" could show one document's digest under another opened meanwhile, and closing the viewer early kept the file in memory.
+- Leaving the vendor matrix with unsaved changes dropped them without a word. It asks first.
+- A decision clicked straight after typing a note on an access review was ignored.
+- Ctrl+K opened search over an open dialog, and one Escape then closed both.
+- The Jira settings form stayed "unsaved" after a save when the address was pasted with a trailing space.
+- Hovering a field marked invalid lost its red border (0.9.5ok).
+- Any edit to a document that had never been reviewed pushed its review date out a whole cadence and cleared its reminders. The date moves only when the cadence or the last review does.
+- A draft audit package could be withdrawn through the API, leaving a permanent row with no manifest.
+- A dismissed notification never came back, so "scanner unreachable" or next year's "review overdue" stayed silent for that person. A dismissal is of one occurrence.
+- The preview of a spreadsheet whose sheets are addressed from the package root came back empty, a file titled with a dot ("Access Policy v1.2") had no preview, and three malformed files gave a server error.
+- A matrix file that named one control on two lines was saved with the second line over the first. The import names the control and the save refuses it. A file that opens with a title above its headings is read, and a column called "Evidence required" is no longer taken for the control column.
+- The matrix export ignored the framework chosen on screen, and "their layout" mixed in other frameworks' statements.
+- A bridge letter filed with no end date did not close the gap it was written for.
+- "Meeting cadence behind" fired on 1 January for every series. A meeting is expected once its period has passed.
+- A management response and an auditor's conclusion saved at the same moment could erase one another.
+- From a cron job, the daily Slack or Teams summary was sent by a thread the process did not wait for. It waits now.
+- The bundle README's "Not tested" count left out controls tested for design and not for operation.
+- Rotating the signing key published a key for workspaces that had sealed nothing, which told an anonymous caller which workspaces exist.
+- The installers could offer the sample workspace to an installation whose database was kept (`docker compose down`, then the installer with no `.env`): pressing Enter put five shared accounts into it. They look for the database volume now.
+- A workspace named like an existing one, a refresh for a deleted account, a code sent as a number, and an unreadable risk import each gave a server error. Each is a plain refusal.
+- Signing out answered 401 and cleared nothing when the session cookie was present but no longer accepted.
+- Re-linking a single sign-on identity stored with a trailing slash added a second record, so `--allow-privileged` reported success and sign-in went on refusing.
+- `SEED_DEMO_DATA=True` (or `Yes`, `ON`) was read as off, and `install.ps1 -Reset` reported a clean slate when a locked file had stopped the delete.
+- The session rows single sign-on creates were never pruned.
+
+**API.**
+- `DELETE /api/documents/{id}/` and `DELETE /api/folders/{id}/` answer 409 while a sealed or withdrawn package holds a document involved.
+- A filter on a relation (`?folder=`, `?parent=`, `?document=`, `?package=`, `?control=` and the like) takes any number: an id that does not exist gives an empty page, not 400.
+- Linking evidence, pinning a package document, and a calendar event's `document` answer 400 for a document the caller cannot see, where some answered 403.
+- `POST /api/folders/` with `owner` needs manage access on the parent.
+- A vendor's `assurance` carries `unread`: questionnaires submitted and not yet reviewed. They still count as current assurance.
+- The matrix parse summary carries `header_row` and `repeated`; `PUT /api/vendors/{id}/matrix/` refuses a control named twice.
+- `PATCH /api/users/{id}/` with `password`, and `reset_mfa`, are refused on the caller's own account.
+
+**Operations.**
+- `restore.sh` no longer recreates a container whose settings changed before it has recorded what was running.
+- Evidence already compressed (PDF, images, Office files) is stored in the bundle as it is, which is most of what a large export spent its time on.
+- The user list costs the same number of queries for thirty people as for five.
+- `NUM_PROXIES` left blank or mistyped stops the start with a sentence, not a traceback.
+- CI's image boot step now checks that the demo data loaded, which its name claimed.
+
 ## [0.9.5ok], 2026-12-18
 
 A rework of the dashboard and the interface around it, and a switch for the Conformiti packs' glow. Frontend only: no migration, and no API change.
