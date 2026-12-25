@@ -275,7 +275,9 @@ class DigestTests(APITestBase):
         self.owner.digest_sent_at = timezone.now() - timezone.timedelta(days=1)
         self.owner.save()
         doc = self.owner.owned_documents.get(name="Soon policy")
-        NotificationReceipt.objects.create(user=self.owner, key=f"doc-due:{doc.pk}", dismissed_at=timezone.now())
+        # Stored per occurrence: the dismissal is of this due date's notice.
+        NotificationReceipt.objects.create(user=self.owner, key=f"doc-due:{doc.pk}@{doc.next_review_date.isoformat()}",
+                                           dismissed_at=timezone.now())
         self.assertEqual(run_digests(), 1)
         self.assertNotIn("Soon policy", mail.outbox[1].body)
         self.assertEqual(mail.outbox[1].subject, "[Conformiti] 1 item needs your attention")

@@ -3,9 +3,11 @@ from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path
 from django.core.exceptions import ObjectDoesNotExist
+from django.db import transaction
 from rest_framework.exceptions import APIException, AuthenticationFailed, ValidationError
 from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
+from rest_framework_simplejwt.exceptions import InvalidToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from accounts import cookie_auth
@@ -71,6 +73,27 @@ class RefreshRateThrottle(SimpleRateThrottle):
 class ThrottledTokenRefreshView(TokenRefreshView):
     throttle_classes = [RefreshRateThrottle]
 
+    @staticmethod
+    def _hold_account(request):
+        """Hold the row of the account the token names while it is rotated, as ``end_all_sessions`` does while it
+        revokes: the two then run one after the other. The token is only read here; the rotation verifies it."""
+        from django.contrib.auth import get_user_model
+        from rest_framework_simplejwt.exceptions import TokenError
+        from rest_framework_simplejwt.settings import api_settings
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        try:
+            claimed = RefreshToken(str(request.data.get("refresh") or ""), verify=False).payload.get(
+                api_settings.USER_ID_CLAIM)
+        except (TokenError, ValueError, TypeError, AttributeError):
+            return
+        if claimed is not None:
+            try:
+                get_user_model()._base_manager.select_for_update().filter(
+                    **{api_settings.USER_ID_FIELD: claimed}).first()
+            except (ValueError, TypeError):
+                return
+
     def post(self, request, *args, **kwargs):
         refused = cookie_auth.csrf_required(request)
         if refused:
@@ -82,7 +105,14 @@ class ThrottledTokenRefreshView(TokenRefreshView):
                 data = request.data.copy()
                 data["refresh"] = cookie
                 request._full_data = data
-        response = super().post(request, *args, **kwargs)
+        try:
+            with transaction.atomic():
+                self._hold_account(request)
+                response = super().post(request, *args, **kwargs)
+        except ObjectDoesNotExist:
+            # The account was deleted since the token was issued. A 401 sends the person to sign-in; the lookup's own
+            # error would be a 500, which a client reads as the server being down.
+            raise InvalidToken("This session has ended. Sign in again.")
         if cookie_auth.cookie_mode() and response.status_code == 200:
             cookie_auth.set_auth_cookies(
                 response, response.data.get("access"), response.data.get("refresh"))

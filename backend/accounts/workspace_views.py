@@ -65,6 +65,10 @@ class WorkspaceSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         if not self.instance and not attrs.get("slug"):
             attrs["slug"] = slugify(attrs.get("name", ""))[:60]
+            # A slug derived here was never seen by the field's own uniqueness check.
+            if attrs["slug"] and Workspace.objects.filter(slug=attrs["slug"]).exists():
+                raise serializers.ValidationError(
+                    {"slug": "Another workspace already uses the slug this name gives. Enter a slug of its own."})
         if "slug" in attrs and not attrs["slug"]:
             raise serializers.ValidationError({"slug": "Give the workspace a slug."})
         if self.instance and "slug" in attrs and attrs["slug"] != self.instance.slug \

@@ -121,8 +121,9 @@ test.describe("application shell", () => {
     await open(page, "/", "Dashboard");
     await page.getByRole("button", { name: /^Notifications/ }).click();
     const dismissals = page.getByRole("button", { name: "Dismiss" });
+    // Waited for, not counted at once: read before the tray has loaded, the count is zero and the test used to skip.
+    await expect(dismissals.first()).toBeVisible();
     const before = await dismissals.count();
-    test.skip(before === 0, "no notifications to dismiss");
     await dismissals.first().click();
     await page.waitForLoadState("networkidle");
     await expect(dismissals).toHaveCount(before - 1);

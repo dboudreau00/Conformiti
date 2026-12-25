@@ -65,6 +65,9 @@ def _record(subject, action, detail, user=None):
         object_type, object_id = "documents", subject.document_id
     elif isinstance(subject, FormTemplate):
         object_type, object_id = "form-templates", subject.pk
+    elif hasattr(subject, "scan_object_type"):
+        # A stored file of another app (meeting minutes), which names its own route.
+        object_type, object_id = subject.scan_object_type, subject.pk
     else:
         object_type, object_id = "documents", subject.pk
     try:
@@ -83,6 +86,8 @@ def _label(subject):
         return subject.document.name, f"archived v{subject.version}"
     if isinstance(subject, FormTemplate):
         return subject.name, "form template"
+    if hasattr(subject, "scan_label"):
+        return subject.scan_label()
     return subject.name, f"v{subject.version}"
 
 

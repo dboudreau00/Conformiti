@@ -14,7 +14,9 @@ def _days_ago(n):
     return "today" if n == 0 else f"{count_of(n, 'day')} ago"
 
 
-def _n(key, category, severity, title, detail, to, as_of=None):
+def _n(key, category, severity, title, detail, to, as_of=None, occurrence=None):
+    """``occurrence`` names this round of a notice that comes round again (the due date it is about, the outage it
+    reports): read and dismissed state is kept per occurrence, so a notice dismissed once returns the next time."""
     return {
         "key": key,
         "category": category,
@@ -23,7 +25,20 @@ def _n(key, category, severity, title, detail, to, as_of=None):
         "detail": detail,
         "to": to,
         "as_of": as_of.isoformat() if as_of else None,
+        "occurrence": str(occurrence) if occurrence not in (None, "") else None,
     }
+
+
+def receipt_key(item):
+    """The key a person's read or dismissed state for ``item`` is stored under: the notice's own key, and its
+    occurrence when it has one."""
+    occurrence = item.get("occurrence")
+    return f"{item['key']}@{occurrence}"[:120] if occurrence else item["key"]
+
+
+def public(item):
+    """The notice as the API gives it."""
+    return {k: v for k, v in item.items() if k != "occurrence"}
 
 
 # Each source imports its models inside its function, so this module loads without Django configured and takes no part
@@ -44,20 +59,21 @@ def _document_items(user, today):
                 f"doc-overdue:{d.id}", "doc_review", "high",
                 f"Review overdue: {d.name}",
                 f"Was due {d.next_review_date.isoformat()} ({_days_ago(-days)})",
-                "/documents", d.next_review_date,
+                "/documents", d.next_review_date, occurrence=d.next_review_date,
             ))
         elif days <= 14:
             items.append(_n(
                 f"doc-due:{d.id}", "doc_review", "medium",
                 f"Review due soon: {d.name}",
                 f"Due {d.next_review_date.isoformat()} ({_in_days(days)})",
-                "/documents", d.next_review_date,
+                "/documents", d.next_review_date, occurrence=d.next_review_date,
             ))
     return items
 
 
 def _vendor_items(user, today):
     from compliance.models import Control
+    from django.db.models import Count
     from django.utils import timezone
     from vendors.assurance import bridge_letter_gaps
     from vendors.models import QuestionnaireInvite, SharedResponsibility, Vendor, VendorAssessment
@@ -71,6 +87,7 @@ def _vendor_items(user, today):
                 f"vendor-review:{v.id}", "vendor", "high",
                 f"Vendor review overdue: {v.name}",
                 f"Was due {v.next_review_date.isoformat()}", "/vendors", v.next_review_date,
+                occurrence=v.next_review_date,
             ))
         posture = v.assurance()["posture"]
         if posture in ("expired", "none") and v.tier in ("critical", "high"):
@@ -85,8 +102,11 @@ def _vendor_items(user, today):
     if not can_prompt:
         prompt_vendors = prompt_vendors.filter(owner=user)
     total_controls = Control.objects.exclude(status="not_applicable").count()
+    # One grouped count, not one a vendor: the bell asks for this feed every minute from every open tab.
+    stated_by = dict(SharedResponsibility.objects.filter(vendor__in=prompt_vendors)
+                     .values_list("vendor").annotate(n=Count("id")))
     for v in prompt_vendors.select_related("owner"):
-        stated = SharedResponsibility.objects.filter(vendor=v).count()
+        stated = stated_by.get(v.id, 0)
         if stated == 0:
             age = (today - timezone.localtime(v.created_at).date()).days
             severity = "high" if v.tier in ("critical", "high") else "medium"
@@ -124,6 +144,7 @@ def _vendor_items(user, today):
             f"{report.get_kind_display()} lapsed on {report.expires_at.isoformat()} and nothing "
             "newer is on file. Ask for a bridge letter and file it against the vendor.",
             f"/vendors?vendor={vendor.id}&tab=assessments", report.expires_at,
+            occurrence=f"{report.id}:{report.expires_at.isoformat()}",
         ))
     returned = QuestionnaireInvite.objects.filter(
         submitted_at__isnull=False, assessment__isnull=False,
@@ -169,7 +190,7 @@ def _risk_items(user, today):
                 f"risk-overdue:{r.id}", "risk", "high",
                 f"Risk remediation overdue: {r.title}",
                 f"{r.rating.title()} ({r.score}) · due {r.due_date.isoformat()}",
-                "/risks", r.due_date,
+                "/risks", r.due_date, occurrence=r.due_date,
             ))
         elif r.rating in ("critical", "high"):
             items.append(_n(
@@ -204,20 +225,23 @@ def _event_items(user, today):
 
 
 def _meeting_items(user, today):
-    import math
+    from django.db.models import Count
 
     from governance.models import MeetingMinute, MeetingSeries
 
     items = []
-    for series in MeetingSeries.objects.filter(owner=user, active=True):
-        held = MeetingMinute.objects.filter(series=series, date__year=today.year).count()
-        expected = min(series.required_per_year, math.ceil(series.required_per_year * today.month / 12))
+    mine = list(MeetingSeries.objects.filter(owner=user, active=True))
+    held_by = dict(MeetingMinute.objects.filter(series__in=mine, date__year=today.year)
+                   .values_list("series").annotate(n=Count("id")))
+    for series in mine:
+        held = held_by.get(series.id, 0)
+        expected = series.expected_to_date(today)
         if held < expected:
             items.append(_n(
                 f"meeting-behind:{series.id}", "meeting", "medium",
                 f"Meeting cadence behind: {series.name}",
                 f"{held} of {series.required_per_year} held this year (expected {expected})",
-                "/meetings", today,
+                "/meetings", today, occurrence=f"{today.year}:{expected}",
             ))
     return items
 
@@ -225,6 +249,8 @@ def _meeting_items(user, today):
 def _scanner_items(user, today):
     items = []
     if getattr(user, "can_manage_users", False) or getattr(user, "can_manage_frameworks", False):
+        from django.db.models import Count, Max
+
         from documents import monitor
         state = monitor.probe()
         if state["enabled"] and state["reachable"] is False:
@@ -235,34 +261,37 @@ def _scanner_items(user, today):
                 f"The malware scanner has not answered since "
                 f"{since.isoformat(timespec='minutes') if since else 'the last check'}. "
                 "Evidence cannot be filed until it is back.",
-                "/documents", today,
+                "/documents", today, occurrence=since.isoformat(timespec="minutes") if since else None,
             ))
-        held = monitor.quarantined().count()
+        flagged = monitor.quarantined().aggregate(n=Count("id"), latest=Max("quarantined_at"))
+        held = flagged["n"]
         if held:
             items.append(_n(
                 "digest-quarantined", "system", "high",
                 f"{count_of(held, 'document')} in quarantine",
                 "The scanner matched a signature on a stored file; it cannot be opened until "
                 "a re-scan clears it or it is deleted.", "/documents", today,
+                occurrence=flagged["latest"].isoformat(timespec="minutes") if flagged["latest"] else None,
             ))
     return items
 
 
 def _register_digest_items(user, today):
     from compliance.models import Control
-    from django.db.models import Count
+    from django.db.models import Count, Max
     from governance.models import Risk
 
     items = []
     if getattr(user, "can_manage_frameworks", False):
-        overdue_risks = Risk.objects.filter(
+        late = Risk.objects.filter(
             status__in=[Risk.Status.OPEN, Risk.Status.MITIGATING], due_date__lt=today
-        ).count()
+        ).aggregate(n=Count("id"), latest=Max("due_date"))
+        overdue_risks = late["n"]
         if overdue_risks:
             items.append(_n(
                 "digest-risks-overdue", "risk", "high",
                 f"{count_of(overdue_risks, 'risk')} overdue across the register",
-                "Remediation past its target date", "/risks", today,
+                "Remediation past its target date", "/risks", today, occurrence=late["latest"],
             ))
         no_eu = Control.objects.annotate(n=Count("evidence_links")).filter(n=0).count()
         if no_eu:
@@ -275,19 +304,20 @@ def _register_digest_items(user, today):
 
 
 def _document_backlog_items(user, today):
+    from django.db.models import Count, Max
+
     from documents.models import Document
 
     items = []
     if getattr(user, "can_manage_documents", False) or getattr(user, "can_view_all", False):
-        org_overdue = (
-            Document.objects.filter(next_review_date__lt=today)
-            .exclude(owner=user).count()
-        )
+        late = (Document.objects.filter(next_review_date__lt=today).exclude(owner=user)
+                .aggregate(n=Count("id"), latest=Max("next_review_date")))
+        org_overdue = late["n"]
         if org_overdue:
             items.append(_n(
                 "digest-docs-overdue", "doc_review", "medium",
                 f"{count_of(org_overdue, 'document')} past {'its' if org_overdue == 1 else 'their'} review date",
-                "Owned by other team members", "/documents", today,
+                "Owned by other team members", "/documents", today, occurrence=late["latest"],
             ))
     return items
 
@@ -297,9 +327,12 @@ def _pbc_items(user, today):
 
     from attestations import access as package_access
     from attestations.models import EvidencePackage, PbcRequest
+    from django.db.models import Count, Max
 
     items = []
-    mine = PbcRequest.objects.filter(
+    # Through the readable set, as the request list itself is: an auditor named on a line stops hearing about it when
+    # their grant is revoked or runs out.
+    mine = package_access.readable_pbc_requests(user).filter(
         assignee=user, status__in=PbcRequest.ACTIONABLE,
     ).exclude(package__status=EvidencePackage.Status.WITHDRAWN).select_related("package")
     for r in mine:
@@ -309,6 +342,7 @@ def _pbc_items(user, today):
                 f"Returned by the auditor: {r.reference} {r.title}",
                 (r.returned_note or "Needs more")[:160] + f" · {r.package.name}",
                 "/packages", timezone.localtime(r.returned_at).date() if r.returned_at else today,
+                occurrence=r.returned_at.isoformat(timespec="seconds") if r.returned_at else None,
             ))
             continue
         if r.due_date and r.due_date < today:
@@ -316,24 +350,26 @@ def _pbc_items(user, today):
                 f"pbc-overdue:{r.id}", "pbc", "high",
                 f"Auditor request overdue: {r.reference} {r.title}",
                 f"Was due {r.due_date.isoformat()} ({_days_ago((today - r.due_date).days)}) · {r.package.name}",
-                "/packages", r.due_date,
+                "/packages", r.due_date, occurrence=r.due_date,
             ))
         elif r.due_date and (r.due_date - today).days <= 7:
             items.append(_n(
                 f"pbc-due:{r.id}", "pbc", "medium",
                 f"Auditor request due soon: {r.reference} {r.title}",
                 f"Due {r.due_date.isoformat()} ({_in_days((r.due_date - today).days)}) · {r.package.name}",
-                "/packages", r.due_date,
+                "/packages", r.due_date, occurrence=r.due_date,
             ))
     if getattr(user, "can_manage_frameworks", False):
-        org_overdue = PbcRequest.objects.filter(
+        late = PbcRequest.objects.filter(
             status__in=PbcRequest.ACTIONABLE, due_date__lt=today,
-        ).exclude(package__status=EvidencePackage.Status.WITHDRAWN).exclude(assignee=user).count()
+        ).exclude(package__status=EvidencePackage.Status.WITHDRAWN).exclude(assignee=user).aggregate(
+            n=Count("id"), latest=Max("due_date"))
+        org_overdue = late["n"]
         if org_overdue:
             items.append(_n(
                 "digest-pbc-overdue", "pbc", "high",
                 f"{count_of(org_overdue, 'auditor request')} overdue",
-                "Assigned to other people, past their due date", "/packages", today,
+                "Assigned to other people, past their due date", "/packages", today, occurrence=late["latest"],
             ))
         unassigned = PbcRequest.objects.filter(
             status__in=PbcRequest.ACTIONABLE, assignee__isnull=True,

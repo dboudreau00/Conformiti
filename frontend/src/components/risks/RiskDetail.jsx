@@ -5,6 +5,7 @@ import { displayName, fmtDate } from "../../utils/format.js";
 import { RISK_RATING, RISK_STATUS } from "../../utils/tone.js";
 import { Badge } from "../ui/Badge.jsx";
 import { Button, IconButton } from "../ui/Button.jsx";
+import { DateInput } from "../ui/DateInput.jsx";
 import { Label, Loading, Panel } from "../ui/Panel.jsx";
 import { Field } from "./Field.jsx";
 import { IMPACT_WORDS, LIKELIHOOD_WORDS, SCALE, STATUSES, TREATMENTS, treatmentLabel } from "./vocab.js";
@@ -175,13 +176,12 @@ export function RiskDetail({
             {usersErr && canManage ? <p className="mt-1 text-2xs text-danger">{usersErr}</p> : null}
           </Field>
           <Field id={id("due")} label="Due date">
-            <input
+            <DateInput
               id={id("due")}
-              type="date"
               className="input input-sm"
-              value={risk.due_date || ""}
+              value={risk.due_date}
               disabled={saving}
-              onChange={(e) => onPatch({ due_date: e.target.value || null })}
+              onCommit={(day) => onPatch({ due_date: day })}
             />
           </Field>
           <Field id={id("jira")} label="Jira key">

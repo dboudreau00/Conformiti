@@ -77,7 +77,9 @@ export default function Responsibilities({ me }) {
   const loadSeq = useRef(0);
 
   // A slow answer for a framework the person has since left must not overwrite the one now chosen.
-  async function load(framework = fw) {
+  const fwNow = useRef(fw);
+  fwNow.current = fw;
+  async function load(framework = fwNow.current) {
     const seq = ++loadSeq.current;
     setLoadErr(false);
     try {

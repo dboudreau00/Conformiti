@@ -36,6 +36,33 @@ def bulk_effective_access(user, folders):
     return out
 
 
+def visible_documents(user):
+    """The documents the user may at least view. A serializer's document field is narrowed to this on a write, so a
+    document the caller cannot see is answered exactly as one that is not there."""
+    from .models import Document
+
+    if not (user and user.is_authenticated):
+        return Document.objects.none()
+    return Document.objects.filter(folder_id__in=accessible_folder_ids(user))
+
+
+def scope_document_field(serializer, name="document", keep=None):
+    """Narrow ``serializer``'s document field for a write. ``keep`` is a document id that stays choosable whatever the
+    caller sees: the one the row already holds, so saving the row back does not need access to it."""
+    from django.db.models import Q
+
+    from .models import Document
+
+    field = serializer.fields.get(name)
+    request = serializer.context.get("request")
+    if field is None or request is None or request.method in ("GET", "HEAD", "OPTIONS"):
+        return
+    allowed = visible_documents(getattr(request, "user", None))
+    if keep is not None:
+        allowed = Document.objects.filter(Q(pk__in=allowed.values("pk")) | Q(pk=keep))
+    field.queryset = allowed
+
+
 def accessible_folder_ids(user):
     """Ids of the folders the user may at least view: grants expanded to all descendants, plus each folder they own.
     Ownership is manage on that folder only (``Folder.effective_access``), so it is not expanded."""

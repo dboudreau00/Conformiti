@@ -24,15 +24,19 @@ then recorded in CHANGELOG.md.
 
 ## Reviews
 
-Thirteen in total, of which **eight were independent**. Each had its findings
+Fifteen in total, of which **eight were independent**. Each had its findings
 fixed before the release that followed, apart from those its record accepts or
 defers with the reasoning: two informational findings of the 0.2.0 review (S-17
 and S-18, accepted), one of the 0.9.5h review (L-8, a passkey as proof when
 changing a factor, deferred), and two findings of the 0.9.0 review that were
 fixed only in part (H-14, where the throttle key was fixed but no per-account
 lockout was added, and H-16, where a new upload version still clears
-quarantine), and two of the 0.9.5ob review (the application half of OPS-05 and
-ROB-09, deferred). [REVIEWS.md](REVIEWS.md) holds the method, every finding and its
+quarantine), two of the 0.9.5ob review (the application half of OPS-05 and
+ROB-09, deferred), one of the 0.9.5oi review fixed in part (F1, where the
+sealed manifest still names a package's predecessor), and two of the 0.9.5ok
+review left as they are (A16, administrators who work across workspaces are
+not listed in a workspace's access review, and B7, a vendor's unread
+questionnaire counts as assurance) with nine more fixed in part. [REVIEWS.md](REVIEWS.md) holds the method, every finding and its
 status today, and a section on what was deliberately left alone.
 
 Here each review is named by the release it reviewed. In REVIEWS.md a review
@@ -55,6 +59,7 @@ is named by the release that closed it, as the code comments cite it, so the
 | 0.9.5ma, documentation audit | internal, run with automated agents | every document held to the code; 19 code defects fixed | [CHANGELOG.md](CHANGELOG.md) | 0.9.5mb (11), 0.9.5mc (8) |
 | 0.9.5ob, source review | **independent** | 70: 62 fixed, 6 not defects as reported, 2 deferred | [REVIEWS.md](REVIEWS.md), 0.9.5oc review | 0.9.5oc |
 | 0.9.5oi, engineering review | engineering | 5: 4 fixed, 1 fixed in part | [REVIEWS.md](REVIEWS.md), 0.9.5oj review | 0.9.5oj |
+| 0.9.5ok, source review | internal, run with automated agents | 76 (2 high): 65 fixed, 9 fixed in part, 2 left as they are | [REVIEWS.md](REVIEWS.md), 0.9.5ol review | 0.9.5ol |
 
 The independent reviews up to 0.9.5h are the substantial ones. The 0.9.0
 review attacked tenancy, authentication, single sign-on, file ingest,

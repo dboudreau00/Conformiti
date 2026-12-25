@@ -440,7 +440,10 @@ jobs:
             conformiti-backend:ci
           for i in $(seq 1 60); do
             if [ "$(curl -s -o /tmp/seeded.json -w '%{http_code}' http://localhost:8001/api/health/)" = 200 ]; then
-              cat /tmp/seeded.json; echo; exit 0
+              cat /tmp/seeded.json; echo
+              # Healthy is not seeded: the step's name says the demo data loaded, so the answer has to say so too.
+              jq -e '.demo_accounts == true' /tmp/seeded.json >/dev/null || { echo "the demo data was not loaded"; docker logs api; exit 1; }
+              exit 0
             fi
             sleep 2
           done

@@ -27,7 +27,8 @@ export function TopBar({ onSignOut }) {
     const onKey = (e) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setSearching((was) => !was);
+        // Not over an open dialog: one Escape would then close both, and what was typed in the dialog with it.
+        setSearching((was) => (!was && document.querySelector('[role="dialog"][aria-modal="true"]') ? was : !was));
       }
     };
     document.addEventListener("keydown", onKey);

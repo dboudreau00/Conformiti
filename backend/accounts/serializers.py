@@ -78,7 +78,10 @@ class UserSerializer(serializers.ModelSerializer):
         """The workspace this request works in, which differs from the account's own when a superuser has switched."""
         from accounts import tenancy
 
-        ws = tenancy.current()
+        # Looked up once for the list, not once a row.
+        if "_active_workspace" not in self.context:
+            self.context["_active_workspace"] = tenancy.current()
+        ws = self.context["_active_workspace"]
         if ws is None:
             return None
         return {"id": ws.pk, "name": ws.name, "slug": ws.slug,
@@ -257,7 +260,7 @@ class MFATokenObtainPairSerializer(TokenObtainPairSerializer):
             return self._issue()
 
         request = self.context.get("request")
-        otp = (self.initial_data.get("otp") or "").strip()
+        otp = str(self.initial_data.get("otp") or "").strip()
         assertion = self.initial_data.get("passkey")
         if otp:
             # An authenticator code, or a backup code (a passkey-only person holds those too).

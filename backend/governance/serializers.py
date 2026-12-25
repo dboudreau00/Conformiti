@@ -1,5 +1,3 @@
-import math
-
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import APIException
@@ -130,8 +128,7 @@ class MeetingSeriesSerializer(serializers.ModelSerializer):
         return self._held(obj)
 
     def get_expected_to_date(self, obj):
-        today = timezone.localdate()
-        return min(obj.required_per_year, math.ceil(obj.required_per_year * today.month / 12))
+        return obj.expected_to_date(timezone.localdate())
 
     def get_cadence_status(self, obj):
         held = self._held(obj)

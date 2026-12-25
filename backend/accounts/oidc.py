@@ -233,9 +233,21 @@ def verify_id_token(cfg, doc, raw, nonce):
     return claims
 
 
+# The error codes of OAuth 2.0 (RFC 6749, 4.1.2.1) and OpenID Connect Core (3.1.2.6).
+PROVIDER_ERRORS = frozenset({
+    "access_denied", "invalid_request", "unauthorized_client", "unsupported_response_type", "invalid_scope",
+    "server_error", "temporarily_unavailable", "interaction_required", "login_required", "account_selection_required",
+    "consent_required", "invalid_request_uri", "invalid_request_object", "request_not_supported",
+    "request_uri_not_supported", "registration_not_supported",
+})
+
+
 def _safe_next(path):
     path = str(path or "/")
     if not path.startswith("/") or path.startswith("//") or "\\" in path:
+        return "/"
+    # A URL parser drops a tab or a line break, so "/<tab>/host" would read as "//host", another site.
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7f for ch in path):
         return "/"
     return path[:512]
 
@@ -304,7 +316,11 @@ def complete(request):
     if not flow or int(time.time()) - int(flow.get("ts", 0)) > FLOW_TTL:
         raise OidcError("state", "no sign-in in progress, or it expired", record=False)
     if request.GET.get("error"):
-        raise OidcError("denied", str(request.GET.get("error_description") or request.GET["error"])[:200])
+        # Anyone can open this URL with a description of their choosing, and the refusal is written to the audit trail:
+        # only a standard error code is kept, never the free text.
+        code = str(request.GET["error"])
+        raise OidcError("denied", f"the identity provider answered {code}" if code in PROVIDER_ERRORS
+                        else "the identity provider refused the sign-in")
     state, code = str(request.GET.get("state") or ""), str(request.GET.get("code") or "")
     if not state or not code or not _same(state, flow.get("state")):
         raise OidcError("state", "state mismatch")

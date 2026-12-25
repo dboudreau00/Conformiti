@@ -9,11 +9,15 @@ from rest_framework import serializers
 BLOCKED_EXTENSIONS = {
     ".exe", ".dll", ".com", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jse",
     ".msi", ".scr", ".pif", ".hta", ".jar", ".sh", ".php", ".html", ".htm", ".svg",
+    # More that Windows runs or opens as active content on a double click: scripts, shortcuts, control panel and
+    # console files, registry and help files, an Excel add-in (a DLL by another name), and disk images.
+    ".vbe", ".wsf", ".wsh", ".psm1", ".lnk", ".url", ".scf", ".cpl", ".msc", ".reg", ".chm", ".xll",
+    ".iso", ".img", ".vhd", ".vhdx",
     # .mhtml is a whole web page in one file.
     ".mht", ".mhtml", ".xhtml",
     # Macro-enabled Office, a common malware route; the macro-free equivalents are accepted.
     ".docm", ".dotm", ".xlsm", ".xltm", ".xlam", ".xlsb",
-    ".pptm", ".potm", ".ppsm", ".sldm",
+    ".pptm", ".potm", ".ppsm", ".sldm", ".ppam", ".ppa",
     # Legacy Office is OLE2, not zip, so the macro scan cannot see inside it: refused by name here, by signature below.
     ".doc", ".dot", ".xls", ".xlt", ".xla", ".ppt", ".pot", ".pps",
     # RTF is the usual wrapper for an OLE2 object.
@@ -58,6 +62,33 @@ def _zip_names(uploaded):
             pass
 
 
+MACRO_CONTENT_TYPES = (b"vnd.ms-office.vbaproject", b"macroenabled")
+MAX_CONTENT_TYPES_BYTES = 1024 * 1024
+
+
+def _declares_macros(uploaded):
+    """True if an Office package's content-type list declares a VBA project or a macro-enabled main part."""
+    try:
+        position = uploaded.tell()
+    except (AttributeError, OSError):
+        position = 0
+    try:
+        with zipfile.ZipFile(uploaded) as archive:
+            member = next((n for n in archive.namelist() if n.lower() == "[content_types].xml"), None)
+            if member is None:
+                return False
+            with archive.open(member) as part:
+                declared = part.read(MAX_CONTENT_TYPES_BYTES).lower()
+        return any(kind in declared for kind in MACRO_CONTENT_TYPES)
+    except (zipfile.BadZipFile, OSError, ValueError, AttributeError, NotImplementedError, RuntimeError):
+        return False
+    finally:
+        try:
+            uploaded.seek(position or 0)
+        except (AttributeError, OSError):
+            pass
+
+
 def _is_macro_part(name):
     """Macro part by whole path segments, so a folder that merely mentions macros is left alone."""
     parts = name.split("/")
@@ -72,6 +103,10 @@ def _holds_macros(uploaded, named=False, odf=False):
     names = _zip_names(uploaded)
     if names is None:
         return False
+    # By what the package declares as well as by what its parts are called: a VBA project stored under another name
+    # is still declared as one.
+    if "[content_types].xml" in names and _declares_macros(uploaded):
+        return True
     if named:
         found = any(any(part in name for part in MACRO_PARTS) for name in names)
     else:

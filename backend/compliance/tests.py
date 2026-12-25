@@ -60,7 +60,8 @@ class EvidenceMappingTests(APITestBase):
 
     def test_link_requires_edit_or_framework_capability(self):
         payload = {"control": self.tree.c2.pk, "document": self.doc.pk, "note": "covers it"}
-        self.assertEqual(self.client_for(self.viewer).post("/api/control-evidence/", payload, format="json").status_code, 403)
+        # A document the caller cannot see is answered as a missing id (0.9.5ol): a 403 would say that it exists.
+        self.assertEqual(self.client_for(self.viewer).post("/api/control-evidence/", payload, format="json").status_code, 400)
         grant(self.tree.ctrl1, user=self.viewer, level=VIEW)
         self.assertEqual(self.client_for(self.viewer).post("/api/control-evidence/", payload, format="json").status_code, 403)
         grant(self.tree.ctrl1, user=self.viewer, level=EDIT)

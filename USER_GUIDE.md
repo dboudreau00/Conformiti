@@ -132,7 +132,8 @@ The page's own title opens the page, under the bar.
 - **Notifications** are computed for *you*: documents and risks you own that
   are due or overdue, tasks assigned to you, meeting cadences you own that are
   behind; managers get org-wide digests; administrators and auditors see open
-  access reviews. Opening the tray marks items read; × dismisses one.
+  access reviews. Opening the tray marks items read; × dismisses one, until the next time it
+  applies (next year's overdue review is a new notice).
 
 ## 4. Pages
 

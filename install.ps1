@@ -251,6 +251,22 @@ function Show-OriginWarning([int]$WebPort) {
   Warn "CONFORMITI_DEV_PORT is ${WebPort}: add http://localhost:$WebPort to CSRF_TRUSTED_ORIGINS and"
   Warn "CORS_ALLOWED_ORIGINS in .env, or every sign-in from the web app is refused."
 }
+function Test-DockerFresh {
+  # A first Docker install: no .env, no container of this project and no
+  # database volume of it. The volume is the one that matters: `docker compose
+  # down` removes the containers and keeps the database, and a stack started
+  # with plain `docker compose up` never had a .env. Where the project's name
+  # cannot be read the volumes cannot be checked, so the answer is no.
+  if (Test-Path ".env") { return $false }
+  if ((Get-NativeText docker compose ps -aq).Trim() -ne "") { return $false }
+  $project = ""
+  foreach ($line in ((Get-NativeText docker compose config) -split "`n")) {
+    if ($line -match '^name:\s*"?([^"\s]+)"?\s*$') { $project = $Matches[1]; break }
+  }
+  if ($project -eq "") { return $false }
+  $kept = Get-NativeText docker volume ls -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.volume=pgdata"
+  return ($kept.Trim() -eq "")
+}
 function Request-DemoChoice([bool]$Fresh) {
   # Asks whether to load the demo data, once, when nothing has said: no -Demo or
   # -NoDemo, no -Yes, a mode that starts the stack (not -SetupOnly, -Test or
@@ -289,8 +305,9 @@ if ($Docker) {
   }
   if ((Probe docker info) -ne 0) { Fail "The Docker daemon is not running, or this account may not use it. Start Docker Desktop (or use WSL); if it is running, add your Windows account to the docker-users group and sign in again." }
 
-  # A first install: no .env yet and no containers of this project, so there is no database the demo accounts could land in.
-  Request-DemoChoice ((-not (Test-Path ".env")) -and ((Get-NativeText docker compose ps -aq).Trim() -eq ""))
+  # A first install: no .env yet, no containers and no database volume of this project, so there is no database the
+  # demo accounts could land in.
+  Request-DemoChoice (Test-DockerFresh)
 
   if (-not (Test-Path ".env")) {
     $hosts = "localhost,127.0.0.1,backend,$($env:COMPUTERNAME.ToLower())"
@@ -614,8 +631,14 @@ print(settings.MEDIA_ROOT)
     if ($answer -ne "reset") { Fail "Nothing was changed." }
   }
   Say "Resetting the local database and uploads..."
-  Remove-Item -LiteralPath $resetDb -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $resetMedia -Recurse -Force -ErrorAction SilentlyContinue
+  # A file held open (a running server, a sync client) refuses the delete: say so, and never report a clean slate over
+  # a database that is still there.
+  foreach ($target in @($resetDb, $resetMedia)) {
+    if (Test-Path -LiteralPath $target) {
+      try { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop }
+      catch { Fail "Could not delete ${target}: $($_.Exception.Message) Stop the running servers and try again." }
+    }
+  }
   Ok "clean slate"
   $SetupOnly = $true
 }

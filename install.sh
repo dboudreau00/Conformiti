@@ -150,6 +150,21 @@ port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 # stack_holds SERVICE CONTAINER-PORT HOST-PORT is true when this project's own
 # running SERVICE already publishes HOST-PORT, which is what a re-run finds.
 stack_holds() { grep -q ":$3\$" <<< "$(docker compose port "$1" "$2" 2>/dev/null | tr -d '\r')"; }
+# docker_fresh is true on a first Docker install: no .env, no container of this
+# project and no database volume of it. The volume is the one that matters:
+# `docker compose down` removes the containers and keeps the database, and a
+# stack started with plain `docker compose up` never had a .env. Where the
+# project's name cannot be read the volumes cannot be checked, so the answer
+# is no.
+docker_fresh() {
+  local project=""
+  [ ! -f .env ] || return 1
+  [ -z "$(docker compose ps -aq 2>/dev/null | tr -d '\r')" ] || return 1
+  project="$(docker compose config 2>/dev/null | tr -d '\r"' | sed -n 's/^name:[[:space:]]*//p')" || return 1
+  [ -n "$project" ] || return 1
+  [ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$project" \
+            --filter "label=com.docker.compose.volume=pgdata" 2>/dev/null | tr -d '\r')" ]
+}
 # own_admin_state prints "yes" when the running stack's Default workspace has
 # an administrator that is not a demo account, "no" when it has none, and
 # nothing when the stack cannot say (it is not up, or its image is older than
@@ -253,9 +268,10 @@ if [ "$MODE" = "docker" ]; then
   docker info >/dev/null 2>&1 || die "The Docker daemon is not running, or this account may not use it. Start Docker; on Linux, run this with sudo or add your account to the docker group (sudo usermod -aG docker \$USER, then sign in again)."
   command -v curl >/dev/null 2>&1 || die "curl is required to wait for the stack to become healthy."
 
-  # A first install: no .env yet and no containers of this project, so there is no database the demo accounts could land in.
+  # A first install: no .env yet, no containers and no database volume of this project, so there is no database the
+  # demo accounts could land in.
   FRESH=""
-  if [ ! -f .env ] && [ -z "$(docker compose ps -aq 2>/dev/null | tr -d '\r')" ]; then FRESH="yes"; fi
+  if docker_fresh; then FRESH="yes"; fi
   offer_demo "$FRESH"
 
   if [ ! -f .env ]; then

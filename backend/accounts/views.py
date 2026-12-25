@@ -99,9 +99,30 @@ class RoleViewSet(viewsets.ModelViewSet):
         instance.delete()
 
 
+class _MfaThrottle(SimpleRateThrottle):
+    """Per-identity limit on the routes that take the password or a code as proof: the MFA endpoints and the password
+    change. Not ScopedRateThrottle, which reads ``throttle_scope`` from a view and would silently not apply to these
+    APIViews."""
+    scope = "mfa"
+
+    def get_cache_key(self, request, view):
+        if request.user and request.user.is_authenticated:
+            ident = request.user.pk
+        else:
+            ident = self.get_ident(request)
+        return self.cache_format % {"scope": self.scope, "ident": ident}
+
+
+def _platform_account(user):
+    """A superuser, or a staff account: either signs in to the Django admin, which sees every workspace."""
+    return user.is_superuser or user.is_staff
+
+
 class UserViewSet(viewsets.ModelViewSet):
     # Ordered because the list is paginated: unordered, a page boundary can repeat or skip a person.
-    queryset = User.objects.select_related("role").order_by("username", "pk")
+    # With what each row reads (workspace, authenticator, passkeys): every owner and assignee picker fetches this list.
+    queryset = (User.objects.select_related("role", "workspace", "mfa_device").prefetch_related("passkeys")
+                .order_by("username", "pk"))
     permission_classes = [CanManageUsers]
     search_fields = ["username", "email", "first_name", "last_name"]
     filterset_fields = ["role", "is_active"]
@@ -119,10 +140,14 @@ class UserViewSet(viewsets.ModelViewSet):
         actor = self.request.user
         data = serializer.validated_data
 
-        if target.is_superuser and not actor.is_superuser:
+        if _platform_account(target) and not actor.is_superuser:
             raise PermissionDenied("Only an administrator who works across workspaces can change this account.")
 
         if target.pk == actor.pk:
+            # Setting a password here asks for no proof, so on the caller's own account it would step around the
+            # current-password check: a stolen session could take the account over with one request.
+            if data.get("password"):
+                raise PermissionDenied("Change your own password in Settings, where it asks for the current one.")
             if "is_active" in data and data["is_active"] is False:
                 raise PermissionDenied("You cannot deactivate your own account.")
             if "role" in data and data["role"] != target.role:
@@ -148,9 +173,12 @@ class UserViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["post"])
     def reset_mfa(self, request, pk=None):
         target = self.get_object()
-        if target.is_superuser and not request.user.is_superuser:
+        if _platform_account(target) and not request.user.is_superuser:
             raise PermissionDenied(
                 "Only an administrator who works across workspaces can reset two-factor for this account.")
+        # The caller's own factors come off in Settings, which asks for the password or a code first.
+        if target.pk == request.user.pk:
+            raise PermissionDenied("Turn off your own two-factor in Settings, where it asks you to confirm first.")
         device = getattr(target, "mfa_device", None)
         if device:
             device.delete()
@@ -176,6 +204,8 @@ class UserViewSet(viewsets.ModelViewSet):
         if instance.is_superuser:
             raise PermissionDenied(
                 "An administrator who works across workspaces cannot be deleted here. Deactivate the account instead.")
+        if instance.is_staff and not actor.is_superuser:
+            raise PermissionDenied("Only an administrator who works across workspaces can delete this account.")
         with transaction.atomic():
             if instance.role and instance.role.can_manage_users:
                 lock_administrators()
@@ -192,7 +222,8 @@ class UserViewSet(viewsets.ModelViewSet):
             ser.save()
         return Response(UserSerializer(request.user).data)
 
-    @action(detail=False, methods=["post"], permission_classes=[IsAuthenticated])
+    # Throttled with the reauth routes: the current-password check here is the same proof they take.
+    @action(detail=False, methods=["post"], permission_classes=[IsAuthenticated], throttle_classes=[_MfaThrottle])
     def change_password(self, request):
         ser = PasswordChangeSerializer(data=request.data, context={"request": request})
         ser.is_valid(raise_exception=True)
@@ -218,19 +249,6 @@ class LogoutView(APIView):
                 pass
         record_logout(request)
         return Response({"detail": "Signed out.", "refresh_revoked": revoked})
-
-
-class _MfaThrottle(SimpleRateThrottle):
-    """Per-identity limit on the MFA endpoints. Not ScopedRateThrottle, which reads ``throttle_scope`` from a view and
-    would silently not apply to these APIViews."""
-    scope = "mfa"
-
-    def get_cache_key(self, request, view):
-        if request.user and request.user.is_authenticated:
-            ident = request.user.pk
-        else:
-            ident = self.get_ident(request)
-        return self.cache_format % {"scope": self.scope, "ident": ident}
 
 
 WRONG_CODE = "That code isn't valid. Check the code and try again."
@@ -300,7 +318,7 @@ class MfaVerifyView(APIView):
             return Response({"detail": "Two-factor is already on."}, status=400)
         if not reauthenticated(request):
             return _reauth_required("Confirm your password to turn on two-factor.")
-        code = (request.data.get("code") or "").strip()
+        code = str(request.data.get("code") or "").strip()
         # device.verify, not mfa_lib.verify: it spends the time step, so the code that switched the factor on cannot
         # be replayed to sign in.
         if not device.verify(code):

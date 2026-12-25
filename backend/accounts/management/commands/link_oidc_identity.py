@@ -48,11 +48,21 @@ class Command(BaseCommand):
                  .exclude(user=user).first())
         if clash:
             raise CommandError(f"That identity is already linked to {clash.user.get_username()}.")
-        identity, created = OidcIdentity.objects.update_or_create(
-            issuer=issuer, subject=subject,
-            defaults={"user": user, "email": (opts["email"] or user.email or "").lower()[:254],
-                      "privileged_ok": bool(opts["allow_privileged"])},
-        )
+        # One row per identity: a link made at sign-in stores the issuer as the token spelt it, which for some
+        # providers ends in "/". Updated under that spelling, it stays the row sign-in finds; a second row beside it
+        # would leave the first one's privileged_ok deciding.
+        defaults = {"user": user, "email": (opts["email"] or user.email or "").lower()[:254],
+                    "privileged_ok": bool(opts["allow_privileged"])}
+        held = list(OidcIdentity.objects.filter(issuer__in={issuer, issuer + "/"}, subject=subject).order_by("pk"))
+        if held:
+            identity, created = held[0], False
+            for field, value in defaults.items():
+                setattr(identity, field, value)
+            identity.save()
+            for extra in held[1:]:
+                extra.delete()
+        else:
+            identity, created = OidcIdentity.objects.create(issuer=issuer, subject=subject, **defaults), True
         AuditLog.objects.create(user=None, action="create" if created else "update", object_type="auth",
                                 object_id=str(user.pk), workspace_id=user.workspace_id,
                                 detail=f"sso identity {'linked' if created else 'updated'} for "

@@ -140,9 +140,18 @@ export default function Packages({ me }) {
   // The auditor this package was issued to: the only writer of results.
   const isGrantee = !!(me?.role_detail?.is_auditor
     && (selected?.live_grants || []).some((g) => g.username === me?.username));
-  const reloadRows = async () => setRows(await fetchAll(`/package-controls/?package=${selectedId}`));
+  // What is selected when a reload runs, not when the write behind it began: a slow save must neither pull the
+  // selection back nor put the previous selection's rows under the one now on screen.
+  const selectedNow = useRef(selectedId);
+  selectedNow.current = selectedId;
+  const reloadRows = async () => {
+    const id = selectedNow.current;
+    if (id == null) return;
+    const fresh = await fetchAll(`/package-controls/?package=${id}`);
+    if (selectedNow.current === id) setRows(fresh);
+  };
 
-  async function loadPackages(keep = selectedId) {
+  async function loadPackages(keep = selectedNow.current) {
     const data = await fetchAll("/evidence-packages/");
     setPackages(data);
     setListErr(null);

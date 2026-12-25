@@ -121,6 +121,13 @@ export default function Users({ me }) {
     }
   }
 
+  // One row, read again after a change to it. Reloading the list for each change takes the table off the screen and,
+  // on a large installation, walks every page of it.
+  async function refreshRow(id) {
+    const { data } = await api.get(`/users/${id}/`);
+    setUsers((rows) => rows.map((row) => (row.id === id ? data : row)));
+  }
+
   function loadRoles() {
     setRolesLoading(true);
     setRolesErr(null);
@@ -155,7 +162,7 @@ export default function Users({ me }) {
     try {
       await api.patch(`/users/${u.id}/`, payload);
       if (doneMsg) ok(doneMsg);
-      await loadUsers();
+      await refreshRow(u.id);
     } catch (e) {
       fail(e, "Couldn't update the user.");
     } finally {
@@ -186,7 +193,7 @@ export default function Users({ me }) {
         try {
           await api.delete(`/users/${u.id}/`);
           ok(`Deleted ${u.username}.`);
-          await loadUsers();
+          setUsers((rows) => rows.filter((row) => row.id !== u.id));
         } catch (e) {
           fail(e, "Couldn't delete the user.");
         } finally {
@@ -221,7 +228,7 @@ export default function Users({ me }) {
         try {
           await api.post(`/users/${u.id}/reset_mfa/`);
           ok(`Two-factor reset for ${u.username}.`);
-          await loadUsers();
+          await refreshRow(u.id);
         } catch (e) {
           fail(e, "Couldn't reset two-factor.");
         } finally {
@@ -625,7 +632,7 @@ function UserRow({
           </div>
         ) : (
           <div className="flex flex-wrap items-center justify-end gap-1">
-            {touchable ? (
+            {touchable && !self ? (
               <Button size="sm" variant="ghost" disabled={busy} onClick={onPwOpen}>Set password</Button>
             ) : null}
             {touchable && !self ? (
@@ -633,7 +640,7 @@ function UserRow({
                 {u.is_active ? "Deactivate" : "Activate"}
               </Button>
             ) : null}
-            {touchable && u.mfa_enabled ? (
+            {touchable && !self && u.mfa_enabled ? (
               <Button size="sm" variant="ghost" disabled={busy} onClick={onResetMfa}>Reset two-factor</Button>
             ) : null}
             {touchable && !self && !u.is_superuser ? (

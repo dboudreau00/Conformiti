@@ -18,6 +18,11 @@ def lapsed_soc_report(vendor, today=None):
         a.kind in (*VendorAssessment.BRIDGEABLE, VendorAssessment.Kind.BRIDGE_LETTER)
         and a.expires_at and a.expires_at >= today
         for a in rows
+    ) or any(
+        # A bridge letter filed with no end date, after the report lapsed, covers the gap it was written for.
+        a.kind == VendorAssessment.Kind.BRIDGE_LETTER and not a.expires_at
+        and (a.issued_at or a.created_at.date()) >= latest.expires_at
+        for a in rows
     )
     return None if covered else latest
 

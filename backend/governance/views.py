@@ -268,12 +268,24 @@ class MeetingMinuteViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         from documents.scanning import scan_or_raise
         scan_or_raise(serializer.validated_data.get("file"), self.request)
-        serializer.save(created_by=self.request.user)
+        self._scanned(serializer.save(created_by=self.request.user))
 
     def perform_update(self, serializer):
         from documents.scanning import scan_or_raise
-        scan_or_raise(serializer.validated_data.get("file"), self.request)
-        serializer.save()
+        replaced = serializer.validated_data.get("file")
+        scan_or_raise(replaced, self.request)
+        minute = serializer.save()
+        if replaced:
+            self._scanned(minute)
+
+    @staticmethod
+    def _scanned(minute):
+        """The file just uploaded passed the scanner: record that, and lift a quarantine the bytes it replaced earned."""
+        from documents import monitor
+        if minute.file and monitor.enabled():
+            minute.scan_status, minute.scan_signature = "clean", ""
+            minute.scanned_at, minute.quarantined_at = timezone.now(), None
+            minute.save(update_fields=["scan_status", "scan_signature", "scanned_at", "quarantined_at"])
 
     @action(detail=True, methods=["get"])
     def download(self, request, pk=None):
@@ -282,7 +294,8 @@ class MeetingMinuteViewSet(viewsets.ModelViewSet):
         from documents.downloads import serve_stored_file
         if request.user.is_auditor:
             raise PermissionDenied("Meeting minutes are not part of an audit package.")
-        minute = self.get_object()
+        from documents import monitor
+        minute = monitor.refuse_if_quarantined(self.get_object())
         return serve_stored_file(minute.file, f"{minute.title or 'minutes'}")
 
 

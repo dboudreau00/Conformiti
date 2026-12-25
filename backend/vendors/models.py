@@ -122,7 +122,7 @@ class Vendor(TenantModel):
         notification feed both use it, so they never disagree."""
         today = timezone.localdate()
         rows = list(self.assessments.all())
-        current, expired, missing_result = [], [], []
+        current, expired, missing_result, unread = [], [], [], []
         for a in rows:
             if a.expires_at and a.expires_at < today:
                 expired.append(a)
@@ -130,6 +130,11 @@ class Vendor(TenantModel):
                 missing_result.append(a)
             else:
                 current.append(a)
+                # The vendor's own answers, as its public link filed them, which nobody here has read yet. They are
+                # counted apart as well, so a reader can tell assurance that was reviewed from assurance that was only
+                # received.
+                if a.kind == VendorAssessment.Kind.QUESTIONNAIRE and a.result == VendorAssessment.Result.PENDING:
+                    unread.append(a)
         if not rows:
             posture = "none"
         elif missing_result:
@@ -145,6 +150,7 @@ class Vendor(TenantModel):
             "current": len(current),
             "expired": len(expired),
             "unsatisfactory": len(missing_result),
+            "unread": len(unread),
             "review_overdue": bool(self.next_review_date and self.next_review_date < today),
         }
 

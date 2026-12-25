@@ -43,7 +43,8 @@ class MeetingMinuteAdmin(admin.ModelAdmin):
     list_display = ["series", "date", "title", "created_by"]
     list_filter = ["series"]
     # Uploads are checked and scanned in the API, so the admin takes none (documents/admin.py says why).
-    readonly_fields = ["file"]
+    # The scanner's verdict is read-only too: clearing quarantined_at would serve a file the scanner matched.
+    readonly_fields = ["file", "scan_status", "scan_signature", "scanned_at", "quarantined_at"]
 
 
 class GroupMemberInline(admin.TabularInline):

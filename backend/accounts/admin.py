@@ -74,12 +74,35 @@ class MfaAdminAuthenticationForm(AdminAuthenticationForm):
 admin.site.login_form = MfaAdminAuthenticationForm
 admin.site.login_template = None
 
+_stock_password_change = admin.site.password_change
+
+
+def _password_change(request, extra_context=None):
+    """The admin's own "Change password" page. Django's view saves through its own form, so the session-ending hook
+    lives here, as on the user admin's password page; it acts only on a saved form (a 302)."""
+    response = _stock_password_change(request, extra_context)
+    if request.method == "POST" and response.status_code == 302 and request.user.is_authenticated:
+        from accounts.session_views import end_all_sessions
+        from audit.events import record_auth_event
+
+        revoked = end_all_sessions(request.user)
+        record_auth_event(request, request.user, "password",
+                          f"password changed in the admin; {count_of(revoked, 'refresh token')} revoked and issued "
+                          f"access tokens refused")
+    return response
+
+
+admin.site.password_change = _password_change
+
 admin.site.register(Role)
 
 
 @admin.register(Workspace)
 class WorkspaceAdmin(admin.ModelAdmin):
     list_display = ("name", "slug", "is_active", "created_at")
+    # The fields decrypt on access, so a default form would show each organisation's webhook URL in plain text, and the
+    # URL is the credential: set it through the API, which never reads it back.
+    exclude = ("slack_webhook_url", "teams_webhook_url")
 
     # A workspace is archived, never deleted: deleting one takes every row it owns with it, its audit trail included.
     def has_delete_permission(self, request, obj=None):

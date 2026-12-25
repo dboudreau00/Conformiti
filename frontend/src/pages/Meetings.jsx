@@ -102,9 +102,18 @@ export default function Meetings({ me }) {
   const minutesReq = useRef(0);
 
   const active = series.find((s) => s.id === activeId) || null;
+  const activeNow = useRef(activeId);
+  activeNow.current = activeId;
 
   async function open(id, keep = false) {
     setActiveId(id);
+    // The minutes form is remounted for another series, which empties the file input on screen: empty what it held too,
+    // or the file chosen for one series is attached to minutes saved under the next.
+    if (id !== activeId) {
+      setMf(EMPTY_MINUTE);
+      setFile(null);
+      if (fileRef.current) fileRef.current.value = "";
+    }
     if (!keep) {
       setMinutes([]);
       setMinuteMsg(null);
@@ -257,7 +266,8 @@ export default function Meetings({ me }) {
       setFile(null);
       if (fileRef.current) fileRef.current.value = "";
       setMinuteMsg({ kind: "ok", text: `Minutes recorded for ${fmtDate(mf.date)}.` });
-      await loadSeries(active.id, true);
+      // The series on screen now: a slow upload must not pull the person back to the one it was saved under.
+      await loadSeries(activeNow.current, true);
     } catch (ex) {
       setMinuteMsg({ kind: "err", text: errorText(ex, "Couldn't add the minutes. Try again.") });
     } finally {

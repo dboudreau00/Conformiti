@@ -854,6 +854,11 @@ function ImportWizard({ vendor, framework, frameworks = [], controls, busy, onCo
                 <Label className={review.summary.unrecognised_responsibility ? "text-warning" : ""}>
                   {review.summary.unrecognised_responsibility} without a recognised responsibility
                 </Label>
+                {review.summary.repeated?.length ? (
+                  <Label className="text-warning">
+                    On more than one line, keep one: {review.summary.repeated.join(", ")}
+                  </Label>
+                ) : null}
               </div>
               <div className="max-h-[420px] overflow-auto rounded-lg border border-line bg-surface">
                 <table className="w-full text-xs">
@@ -953,7 +958,7 @@ function ImportWizard({ vendor, framework, frameworks = [], controls, busy, onCo
   );
 }
 
-function MatrixTab({ vendor, canManage, intent, onIntentDone, setMsg, onChanged, ask }) {
+function MatrixTab({ vendor, canManage, intent, onIntentDone, setMsg, onChanged, ask, onDirty }) {
   const [data, setData] = useState(null);
   const [fw, setFw] = useState("");
   const [q, setQ] = useState("");
@@ -997,6 +1002,12 @@ function MatrixTab({ vendor, canManage, intent, onIntentDone, setMsg, onChanged,
   ), [merged, fw, onlyUnstated, q]);
   const unstated = merged.filter((r) => !r.responsibility && (!fw || r.framework === fw));
   const dirtyCount = Object.keys(edits).length;
+  // The page asks before it leaves this tab or this vendor with changes unsaved.
+  useEffect(() => {
+    onDirty?.(dirtyCount > 0);
+    return () => onDirty?.(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dirtyCount > 0]);
   // A statement with nothing to belong to: the server refuses it, so say so first.
   const orphaned = merged.filter(
     (r) => r.dirty && !r.responsibility && ((r.provider_statement || "").trim() || (r.customer_statement || "").trim())
@@ -1053,8 +1064,10 @@ function MatrixTab({ vendor, canManage, intent, onIntentDone, setMsg, onChanged,
     setMsg(null);
     setExporting(true);
     try {
+      // What the screen shows: the framework chosen in the filter, when one is.
+      const only = fw ? `?framework=${encodeURIComponent(fw)}` : "";
       await downloadFile(
-        `/vendors/${vendor.id}/matrix/export/${theirLayout ? "?layout=vendor" : ""}`,
+        `/vendors/${vendor.id}/matrix/export/${theirLayout ? "?layout=vendor" : only}`,
         `responsibility-matrix-${slug(vendor.name)}${theirLayout ? "-their-layout" : ""}.csv`,
       );
     } catch (e) {
@@ -1276,6 +1289,21 @@ function MatrixTab({ vendor, canManage, intent, onIntentDone, setMsg, onChanged,
 
 export default function Vendors({ me }) {
   const { ask, confirmDialog } = useConfirm();
+  // Responsibilities changed on the matrix and not saved yet. Leaving the tab or the vendor drops them, so both ask.
+  const unsaved = useRef(false);
+  function leaveUnsaved(go) {
+    if (!unsaved.current) {
+      go();
+      return;
+    }
+    ask({
+      title: "Discard changes?",
+      description: "The responsibilities you changed and have not saved will be lost.",
+      confirmLabel: "Discard changes",
+      cancelLabel: "Keep editing",
+      onConfirm: () => { unsaved.current = false; go(); },
+    });
+  }
   const [params, setParams] = useSearchParams();
   const { pathname } = useLocation();
   const [vendors, setVendors] = useState(null);
@@ -1304,7 +1332,11 @@ export default function Vendors({ me }) {
     wasCreating.current = creating;
   }, [creating]);
 
-  async function loadVendors(keep = selectedId) {
+  // What is selected when a reload runs, not when the write behind it began: a slow save must neither pull the
+  // selection back nor put the previous selection's rows under the one now on screen.
+  const selectedNow = useRef(selectedId);
+  selectedNow.current = selectedId;
+  async function loadVendors(keep = selectedNow.current) {
     const rows = await fetchAll("/vendors/");
     setVendors(rows);
     setVendorsErr(false);
@@ -1487,7 +1519,7 @@ export default function Vendors({ me }) {
                     <li key={v.id}>
                       <button
                         type="button"
-                        onClick={() => { setSelectedId(v.id); setTab("overview"); }}
+                        onClick={() => leaveUnsaved(() => { setSelectedId(v.id); setTab("overview"); })}
                         aria-current={v.id === selectedId || undefined}
                         className={cn(
                           "block w-full px-4 py-3 text-left transition-colors duration-150 ease-out",
@@ -1588,12 +1620,13 @@ export default function Vendors({ me }) {
                   </div>
                 ) : null}
                 <div className="mt-4">
-                  <SegmentedControl options={TABS} value={tab} onChange={setTab} layoutId="vendor-tabs" ariaLabel="Vendor sections" />
+                  <SegmentedControl options={TABS} value={tab} onChange={(t) => leaveUnsaved(() => setTab(t))} layoutId="vendor-tabs" ariaLabel="Vendor sections" />
                 </div>
               </Panel>
 
               {tab === "overview" ? (
                 <OverviewTab
+                  key={detail.id}
                   vendor={detail}
                   users={users}
                   canManage={canManage}
@@ -1613,6 +1646,7 @@ export default function Vendors({ me }) {
                 />
               ) : tab === "assessments" ? (
                 <AssessmentsTab
+                  key={detail.id}
                   vendor={detail}
                   docs={docs}
                   canManage={canManage}
@@ -1660,6 +1694,7 @@ export default function Vendors({ me }) {
                 />
               ) : (
                 <MatrixTab
+                  key={detail.id}
                   vendor={detail}
                   canManage={canManage}
                   intent={intent}
@@ -1667,6 +1702,7 @@ export default function Vendors({ me }) {
                   setMsg={setMsg}
                   onChanged={refresh}
                   ask={ask}
+                  onDirty={(dirty) => { unsaved.current = dirty; }}
                 />
               )}
             </>

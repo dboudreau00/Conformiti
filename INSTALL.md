@@ -1063,11 +1063,13 @@ Or, with no broker, schedule the jobs in the `conformiti` user's crontab
 5 6 * * *  cd /srv/conformiti/backend && ../.venv/bin/python manage.py record_readiness
 20 6 * * * cd /srv/conformiti/backend && ../.venv/bin/python manage.py send_digests
 30 3 * * 0 cd /srv/conformiti/backend && ../.venv/bin/python manage.py flushexpiredtokens
+35 3 * * 0 cd /srv/conformiti/backend && ../.venv/bin/python manage.py clearsessions
 ```
 
 These lines send the review, vendor and auditor-request reminders, record the
-readiness snapshot, send the digests and prune expired tokens. They post no
-daily Slack or Teams summary, and nothing in them replaces the worker's hourly
+readiness snapshot, send the digests, and prune expired tokens and the session
+rows single sign-on leaves behind. The first also posts the daily summary to
+Slack or Teams when a channel is configured. Nothing in them replaces the worker's hourly
 check of the malware scanner, which emails the compliance inbox when clamd
 stops answering. With scanning on, add a probe that fails loudly (cron mails a
 command's output to `MAILTO` or the crontab's owner, where the host can send

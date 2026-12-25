@@ -110,6 +110,15 @@ class Folder(TenantModel):
         except ValidationError:
             return None
 
+    def subtree_ids(self):
+        """Ids of this folder and every folder below it."""
+        found, frontier = {self.id}, [self.id]
+        while frontier:
+            frontier = [pk for pk in Folder.objects.filter(parent_id__in=frontier).values_list("id", flat=True)
+                        if pk not in found]
+            found.update(frontier)
+        return found
+
     def subtree_height(self):
         """How many levels of folders sit below this one (stops counting once past the ceiling)."""
         height, frontier = 0, [self.id]

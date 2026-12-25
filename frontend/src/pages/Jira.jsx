@@ -116,7 +116,10 @@ export default function Jira({ me }) {
       const { data } = await api.patch("/integrations/jira/config/", payload);
       setConfig(data);
       // The server switches the integration off and drops the token when the base URL moves to another host: show what it kept.
-      setForm((f) => ({ ...f, api_token: "", enabled: !!data.enabled }));
+      // The address and email as stored (the server trims them), or a pasted trailing space leaves the form unsaved for good.
+      setForm((f) => ({
+        ...f, base_url: data.base_url ?? f.base_url, email: data.email ?? f.email, api_token: "", enabled: !!data.enabled,
+      }));
       setMsg(data.enabled === !!form.enabled
         ? { ok: true, text: "Changes saved." }
         : { ok: true, text: "Changes saved. The integration was turned off because the host changed: enter the API token again and turn it on." });

@@ -120,7 +120,9 @@ export default function Risks({ me }) {
   // Waits for the panel to finish entering: a target measured at selection still counts the height of the New risk form
   // collapsing above it. The panel's scroll-mt keeps its heading clear of the sticky top bar.
   function revealDetail(definition) {
-    if (definition === "shown") detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (definition !== "shown") return;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    detailRef.current?.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "start" });
   }
 
   useEffect(() => {

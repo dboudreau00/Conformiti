@@ -195,7 +195,7 @@ class SampleWorkspaceQuestionTests(SimpleTestCase):
             self.assertIn(guard, function)
         self.assertIn("$script:Demo = $true", function)
         self.assertIn("$script:NoDemo = $true", function)
-        docker_call = INSTALL_PS1.index("Request-DemoChoice ((-not")
+        docker_call = INSTALL_PS1.index("Request-DemoChoice (Test-DockerFresh)")
         self.assertLess(docker_call, INSTALL_PS1.index('"SEED_DEMO_DATA=$seedDemo"'))
         local_call = INSTALL_PS1.index("Request-DemoChoice $envCreated")
         self.assertGreater(local_call, INSTALL_PS1.index("$envCreated = $true"))

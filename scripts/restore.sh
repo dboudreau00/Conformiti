@@ -103,12 +103,14 @@ else
 fi
 
 compose up -d --no-recreate db
-compose up --no-start
 
 # What was serving before is started again if this run fails before anything
-# is replaced. `up --no-start` above only creates containers, so this lists the
-# ones that were really running.
+# is replaced. Read before the containers are created below, and those are not
+# recreated: a container whose settings have changed since it started (an
+# edited .env, a newer release) would otherwise be replaced here, which stops
+# it and leaves this list empty.
 running="$(docker compose ps -q --status running backend worker beat frontend)"
+compose up --no-start --no-recreate
 stopped=0
 staged=0
 swapping=0

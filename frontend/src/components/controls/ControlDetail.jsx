@@ -8,6 +8,7 @@ import { CONTROL_STATUS, DOC_STATUS, READINESS_BAND } from "../../utils/tone.js"
 import DocumentViewer from "../documents/DocumentViewer.jsx";
 import { Badge } from "../ui/Badge.jsx";
 import { Button } from "../ui/Button.jsx";
+import { DateInput } from "../ui/DateInput.jsx";
 import { useConfirm } from "../ui/Dialog.jsx";
 import { Label, Loading } from "../ui/Panel.jsx";
 
@@ -304,14 +305,13 @@ export function ControlDetail({
               {canManage ? (
                 <>
                   <label htmlFor={`control-tested-${id}`} className="field-label">Last tested</label>
-                  <input
+                  <DateInput
                     id={`control-tested-${id}`}
-                    type="date"
                     className="input input-sm"
-                    value={control.last_tested_on || ""}
+                    value={control.last_tested_on}
                     max={localDay()}
                     disabled={saving}
-                    onChange={(e) => patch("last_tested_on", e.target.value || null)}
+                    onCommit={(day) => patch("last_tested_on", day)}
                   />
                 </>
               ) : (

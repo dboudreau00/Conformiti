@@ -346,7 +346,7 @@ REST_FRAMEWORK = {
         "accounts.permissions.NotExternalAuditor",
     ),
     "DEFAULT_FILTER_BACKENDS": (
-        "django_filters.rest_framework.DjangoFilterBackend",
+        "config.personfilters.IdFilterBackend",
         "rest_framework.filters.SearchFilter",
         "rest_framework.filters.OrderingFilter",
     ),
@@ -360,7 +360,7 @@ REST_FRAMEWORK = {
     "DEFAULT_METADATA_CLASS": "config.metadata.NoDescriptionMetadata",
     # Always set: DRF's unset default trusts the whole X-Forwarded-For header, so a caller could dodge every throttle.
     # Too low shares one bucket among visitors; too high keys the limits on an entry the client writes.
-    "NUM_PROXIES": int(os.getenv("NUM_PROXIES", "1")),
+    "NUM_PROXIES": env_int("NUM_PROXIES", 1),
     # Anonymous traffic only: authenticated users are not globally throttled, so the SPA stays responsive.
     "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.AnonRateThrottle"],
     "DEFAULT_THROTTLE_RATES": {

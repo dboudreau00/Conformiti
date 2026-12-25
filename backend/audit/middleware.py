@@ -42,7 +42,10 @@ MAX_NAME = 40                  # a field name longer than this is cut, so one ke
 
 # Named first when the list is too long for the column: a change to who may do what must not be the name that is
 # left out.
-PRIVILEGED_KEYS = ("role", "is_active", "is_superuser", "is_staff", "workspace", "access_level", "user", "group")
+PRIVILEGED_KEYS = ("role", "is_active", "is_superuser", "is_staff", "workspace", "access_level", "user", "group",
+                   "owner", "parent", "folder", "assignee", "expires_at", "status")
+# The writes whose body is the record's own fields, which the view's serializer declares.
+RECORD_ACTIONS = ("create", "update", "partial_update")
 
 # Admin saves are recorded like API writes; sign-in and the password page have their own events.
 ADMIN_PREFIX = "/admin/"
@@ -133,6 +136,22 @@ def _applied_names(response):
     return _names(data.keys()) if isinstance(data, dict) else ""
 
 
+def _recognised(response, fields):
+    """``fields`` cut down to the names the record takes, and how many were left out. The body's keys are the caller's
+    to choose: names the serializer ignores would otherwise be written as "set", in the caller's words, and a run of
+    them would push the fields that were changed off the end of the column."""
+    view = (getattr(response, "renderer_context", None) or {}).get("view")
+    if getattr(view, "action", None) not in RECORD_ACTIONS or not hasattr(view, "get_serializer"):
+        return fields, 0
+    try:
+        taken = {name[:MAX_NAME] for name, field in view.get_serializer().fields.items() if not field.read_only}
+    except Exception:
+        return fields, 0
+    names = [n for n in fields.split(",") if n]
+    kept = [n for n in names if n in taken]
+    return ",".join(kept), len(names) - len(kept)
+
+
 def _phrase(action, segment, object_id):
     """A short sentence for an API write on a known record type ("created vendor 12", "seal on audit package 3"),
     else None."""
@@ -154,23 +173,26 @@ def _join(names):
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-def _detail(base, fields):
-    """``base`` plus ", set" and the field names in words, within MAX_DETAIL. Names that do not fit are counted."""
+def _detail(base, fields, ignored=0):
+    """``base`` plus ", set" and the field names in words, within MAX_DETAIL. Names that do not fit are counted, and so
+    are ``ignored`` names: ones the request carried and the record does not take."""
     names = [FIELD_WORDS.get(n) or n.replace("_", " ") for n in fields.split(",") if n]
+    note = f"; {ignored} other name{'' if ignored == 1 else 's'} sent and ignored" if ignored else ""
+    room = MAX_DETAIL - len(note)
     if not names:
-        return base[:MAX_DETAIL]
+        return base[:room] + note
     head = f"{base}, set "
     kept = []
     for i, name in enumerate(names):
         more = len(names) - i - 1
         tail = f" and {more} more" if more else ""
-        if len(head) + len(", ".join(kept + [name])) + len(tail) > MAX_DETAIL:
+        if len(head) + len(", ".join(kept + [name])) + len(tail) > room:
             break
         kept.append(name)
     left = len(names) - len(kept)
     if left and not kept:
-        return (head + f"{left} fields")[:MAX_DETAIL]
-    return (head + _join(kept + ([f"{left} more"] if left else [])))[:MAX_DETAIL]
+        return (head + f"{left} fields")[:room] + note
+    return (head + _join(kept + ([f"{left} more"] if left else [])))[:room] + note
 
 
 def _call_detail(base, fields):
@@ -263,7 +285,13 @@ class AuditLogMiddleware:
             if isinstance(data, dict) and isinstance(data.get("id"), int):
                 object_id = str(data["id"])
         phrase = _phrase(action, segment, object_id)
-        detail = _detail(phrase, fields) if phrase else _call_detail(f"{request.method} {request.path}", fields)
+        # Only for a record this module knows by name. A route it does not (an add-on's) may read its body by hand
+        # behind a serializer that declares none of the keys, and its entry would lose every name.
+        ignored = 0
+        if phrase:
+            fields, ignored = _recognised(response, fields)
+        detail = (_detail(phrase, fields, ignored) if phrase
+                  else _call_detail(f"{request.method} {request.path}", fields))
         AuditLog.objects.create(
             user=user, action=action, object_type=object_type[:80],
             object_id=object_id[:80], detail=detail, ip_address=ip,

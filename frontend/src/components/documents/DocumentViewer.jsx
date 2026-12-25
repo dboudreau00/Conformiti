@@ -16,6 +16,8 @@ const FOCUSABLE = 'input, textarea, select, button, [href], [tabindex]:not([tabi
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
 const PDF_PAGE_BATCH = 20;
+// The most pixels one page may hold: enough to stay sharp at any zoom offered, well under what a browser refuses.
+const PDF_MAX_CANVAS_PIXELS = 16_000_000;
 
 const KIND_LABEL = { pdf: "PDF", image: "Image", docx: "Word document", xlsx: "Spreadsheet", text: "Text" };
 
@@ -221,34 +223,98 @@ function PdfBody({ bytes, title }) {
     const host = hostRef.current;
     if (state.status !== "ready" || !doc || !host) return undefined;
     let cancelled = false;
+    let observer = null;
     const tasks = tasksRef.current;
+    const width = Math.max(320, host.clientWidth - 48);
+    const canvasOf = (n) => host.querySelector(`canvas[data-page="${n}"]`);
+    // Only the pages on screen hold pixels. A page is a canvas of several megabytes, more at a high zoom or on a dense
+    // display: a long report with every page kept would take gigabytes and the tab with it. A page that scrolls away
+    // gives its pixels back and keeps its place; it is drawn again when it returns.
+    const near = new Set();
+    let drawing = false;
+    let again = false;
+
+    async function draw(n) {
+      const canvas = canvasOf(n);
+      if (!canvas || canvas.dataset.zoom === String(zoom)) return;
+      const page = await doc.getPage(n);
+      if (cancelled || !near.has(n)) return;
+      const base = page.getViewport({ scale: 1 });
+      const scale = (width / base.width) * zoom;
+      let out = scale * (window.devicePixelRatio || 1);
+      const pixels = base.width * out * base.height * out;
+      if (pixels > PDF_MAX_CANVAS_PIXELS) out *= Math.sqrt(PDF_MAX_CANVAS_PIXELS / pixels);
+      const viewport = page.getViewport({ scale: out });
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      canvas.style.width = `${Math.floor(base.width * scale)}px`;
+      canvas.style.height = `${Math.floor(base.height * scale)}px`;
+      const task = page.render({ canvasContext: canvas.getContext("2d"), viewport });
+      tasks.set(n, task);
+      try {
+        await task.promise;
+        if (!cancelled) canvas.dataset.zoom = String(zoom);
+      } finally {
+        if (tasks.get(n) === task) tasks.delete(n);
+      }
+    }
+
+    async function drawNear() {
+      if (drawing) { again = true; return; }
+      drawing = true;
+      try {
+        do {
+          again = false;
+          for (const n of [...near].sort((a, b) => a - b)) {
+            if (cancelled) return;
+            if (near.has(n)) await draw(n);
+          }
+        } while (again && !cancelled);
+      } finally {
+        drawing = false;
+      }
+    }
+
+    function release(canvas) {
+      if (!canvas.width) return;
+      canvas.width = 0;
+      canvas.height = 0;
+      delete canvas.dataset.zoom;
+    }
+
     (async () => {
-      const width = Math.max(320, host.clientWidth - 48);
-      for (let n = 1; n <= state.shown && !cancelled; n++) {
-        const canvas = host.querySelector(`canvas[data-page="${n}"]`);
-        if (!canvas || canvas.dataset.zoom === String(zoom)) continue;
-        const page = await doc.getPage(n);
-        if (cancelled) return;
-        const base = page.getViewport({ scale: 1 });
-        const scale = (width / base.width) * zoom;
-        const dpr = window.devicePixelRatio || 1;
-        const viewport = page.getViewport({ scale: scale * dpr });
-        canvas.width = Math.floor(viewport.width);
-        canvas.height = Math.floor(viewport.height);
-        canvas.style.width = `${Math.floor(viewport.width / dpr)}px`;
-        canvas.style.height = `${Math.floor(viewport.height / dpr)}px`;
-        const task = page.render({ canvasContext: canvas.getContext("2d"), viewport });
-        tasks.set(n, task);
-        try {
-          await task.promise;
-          if (!cancelled) canvas.dataset.zoom = String(zoom);
-        } finally {
-          if (tasks.get(n) === task) tasks.delete(n);
+      // Every page takes its place before any is drawn, at the first page's proportions: unsized, the canvases would
+      // all sit on screen at once and all be drawn.
+      const first = (await doc.getPage(1)).getViewport({ scale: 1 });
+      if (cancelled) return;
+      const placeWidth = Math.floor(width * zoom);
+      const placeHeight = Math.floor(placeWidth * (first.height / first.width));
+      const canvases = Array.from(host.querySelectorAll("canvas[data-page]"));
+      for (const canvas of canvases) {
+        if (canvas.dataset.zoom !== String(zoom)) {
+          release(canvas);
+          canvas.style.width = `${placeWidth}px`;
+          canvas.style.height = `${placeHeight}px`;
         }
       }
+      if (typeof IntersectionObserver === "undefined") {
+        canvases.forEach((canvas) => near.add(Number(canvas.dataset.page)));
+        await drawNear();
+        return;
+      }
+      observer = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          const n = Number(entry.target.dataset.page);
+          if (entry.isIntersecting) near.add(n);
+          else if (near.delete(n) || entry.target.width) release(entry.target);
+        }
+        drawNear().catch(() => { /* cancelled, or the document was torn down */ });
+      });
+      canvases.forEach((canvas) => observer.observe(canvas));
     })().catch(() => { /* cancelled, or the document was torn down */ });
     return () => {
       cancelled = true;
+      observer?.disconnect();
       for (const task of tasks.values()) {
         try { task.cancel(); } catch { /* finished */ }
       }
@@ -343,8 +409,11 @@ export default function DocumentViewer({
           if (live) setState({ status: "ready", kind: data.kind, data });
           return;
         }
+        // Closed or switched while the file was on its way: an address made now would have nothing left to revoke it,
+        // and would hold the whole file until the tab is reloaded.
+        if (!live) return;
         url = URL.createObjectURL(r.data);
-        if (live) setState({ status: "ready", kind: type === "application/pdf" ? "pdf" : "image", blobUrl: url, bytes: r.data });
+        setState({ status: "ready", kind: type === "application/pdf" ? "pdf" : "image", blobUrl: url, bytes: r.data });
       } catch (e) {
         const detail = await detailFromError(e, "Couldn't open this file.");
         if (live) setState({ status: e?.response?.status === 415 ? "unavailable" : "error", detail });
@@ -398,12 +467,15 @@ export default function DocumentViewer({
   }, [open]);
 
   async function computeDigest() {
+    // The digest belongs to the document it was asked for: a slow download must not label the next one opened.
+    const shown = viewing.current;
     setDigest("computing");
     try {
       const r = await api.get(downloadUrl, { responseType: "blob" });
-      setDigest((await sha256Hex(r.data)) || "unavailable");
+      const hex = (await sha256Hex(r.data)) || "unavailable";
+      if (viewing.current === shown) setDigest(hex);
     } catch {
-      setDigest("unavailable");
+      if (viewing.current === shown) setDigest("unavailable");
     }
   }
 

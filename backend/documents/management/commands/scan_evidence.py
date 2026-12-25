@@ -30,8 +30,11 @@ class Command(BaseCommand):
         cutoff = timezone.now() - timezone.timedelta(days=max(0, options["stale"]))
         counts = {"scanned": 0, "clean": 0, "infected": 0, "error": 0, "skipped": 0}
         left = options["limit"] or None
-        # Archived versions and form templates are files the product serves too, so the sweep opens them as well.
-        for model in (Document, DocumentVersion, FormTemplate):
+        from governance.models import MeetingMinute
+
+        # Archived versions, form templates and meeting minutes are files the product serves too, so the sweep opens
+        # them as well.
+        for model in (Document, DocumentVersion, FormTemplate, MeetingMinute):
             if left is not None and left <= 0:
                 break
             if options["all"]:
@@ -49,7 +52,8 @@ class Command(BaseCommand):
                           f"error {counts['error']}, no file {counts['skipped']})")
         held = (monitor.quarantined().count()
                 + DocumentVersion.objects.filter(quarantined_at__isnull=False).count()
-                + FormTemplate.objects.filter(quarantined_at__isnull=False).count())
+                + FormTemplate.objects.filter(quarantined_at__isnull=False).count()
+                + MeetingMinute.objects.filter(quarantined_at__isnull=False).count())
         if held:
             self.stdout.write(self.style.WARNING(f"Quarantined files now: {held}"))
         if counts["infected"]:

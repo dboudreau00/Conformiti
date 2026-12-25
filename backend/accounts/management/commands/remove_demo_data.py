@@ -234,11 +234,13 @@ class Command(BaseCommand):
 
         if not dry:
             history.delete()
+            # The rows go now and the bytes once the removal has committed: deleted here, a failure further down would
+            # roll the rows back and leave documents whose files are gone.
+            stored = []
             for doc in docs:
-                for version in doc.versions.all():
-                    version.file.delete(save=False)
-                doc.file.delete(save=False)
+                stored += [(f.storage, f.name) for f in [doc.file, *(v.file for v in doc.versions.all())] if f]
                 doc.delete()
+            transaction.on_commit(lambda: [storage.delete(name) for storage, name in stored])
             risks.delete()
             series.delete()
             groups.delete()

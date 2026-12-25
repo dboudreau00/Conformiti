@@ -5,7 +5,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import NotificationReceipt, WebhookDelivery
-from .notifications import build
+from .notifications import build, public, receipt_key
 
 
 class ChannelsView(APIView):
@@ -65,20 +65,21 @@ class NotificationListView(APIView):
 
     def get(self, request):
         items = build(request.user)
-        keys = [i["key"] for i in items]
+        # Read and dismissed state is kept per occurrence: a notice dismissed once comes back the next time it applies.
+        keys = [receipt_key(i) for i in items]
         receipts = {
             r.key: r for r in
             NotificationReceipt.objects.filter(user=request.user, key__in=keys)
         }
         results, unread = [], 0
         for item in items:
-            receipt = receipts.get(item["key"])
+            receipt = receipts.get(receipt_key(item))
             if receipt and receipt.dismissed_at:
                 continue
             read = bool(receipt and receipt.seen_at)
             if not read:
                 unread += 1
-            results.append({**item, "read": read})
+            results.append({**public(item), "read": read})
         return Response({"results": results, "unread": unread})
 
 
@@ -90,7 +91,7 @@ class NotificationMarkReadView(APIView):
         now = timezone.now()
         for item in build(request.user):
             NotificationReceipt.objects.update_or_create(
-                user=request.user, key=item["key"], defaults={"seen_at": now},
+                user=request.user, key=receipt_key(item), defaults={"seen_at": now},
             )
         return Response({"unread": 0})
 
@@ -104,10 +105,10 @@ class NotificationDismissView(APIView):
         key = str(request.data.get("key") or "").strip()
         if not key:
             return Response({"detail": "A notification key is required."}, status=400)
-        live = {i["key"] for i in build(request.user)}
+        live = {i["key"]: i for i in build(request.user)}
         if key not in live:
             return Response({"detail": "That notification is not in your feed."}, status=404)
         NotificationReceipt.objects.update_or_create(
-            user=request.user, key=key, defaults={"dismissed_at": timezone.now()},
+            user=request.user, key=receipt_key(live[key]), defaults={"dismissed_at": timezone.now()},
         )
         return Response({"dismissed": key})

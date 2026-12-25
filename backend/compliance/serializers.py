@@ -134,6 +134,14 @@ class ControlEvidenceSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["created_at"]
 
+    def __init__(self, *args, **kwargs):
+        """On a write, a document the caller cannot see counts as a missing id: a 403, or the "already linked" answer of
+        the uniqueness check, would say that it exists and which controls it is evidence for."""
+        super().__init__(*args, **kwargs)
+        from documents.access import scope_document_field
+
+        scope_document_field(self)
+
     def get_folder_path(self, obj):
         # Clipped like the documents' own paths, so a parent folder the caller cannot see is never named.
         return visible_folder_path(obj.document.folder, self.context)

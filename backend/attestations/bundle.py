@@ -4,6 +4,7 @@ import io
 import zipfile
 from pathlib import Path
 
+from django.db.models import Q
 from django.utils import timezone
 
 from config.csvsafe import csv_safe
@@ -24,6 +25,16 @@ def _read_chunks(fh, size=64 * 1024):
         if not chunk:
             return
         yield chunk
+
+
+# Formats that are compressed already. Deflating them again is most of what a large export spends its time on, inside
+# one request, and makes the bundle no smaller: they are stored as they are.
+PACKED_SUFFIXES = (".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".zip", ".docx", ".xlsx", ".pptx", ".odt", ".ods",
+                   ".odp", ".gz", ".7z", ".mp4", ".mov")
+
+
+def _worth_deflating(name):
+    return not str(name).lower().endswith(PACKED_SUFFIXES)
 
 
 def _member_info(name, stamp, compressed=False):
@@ -472,7 +483,7 @@ def write_bundle(package, fh):
             # The bytes this row sealed, not whatever the document holds now.
             sealed_file, _ = pinned_file(row)
             if sealed_file:
-                info = _member_info(row.member_path, stamp, compressed=True)
+                info = _member_info(row.member_path, stamp, compressed=_worth_deflating(row.member_path))
                 try:
                     source = sealed_file.open("rb")
                 except (FileNotFoundError, OSError, ValueError):
@@ -493,8 +504,10 @@ def write_bundle(package, fh):
 
         altered = sum(1 for r in rows if actual.get(r.pk) not in (None, r.content_sha256))
         missing = sum(1 for r in rows if actual.get(r.pk) is None)
+        # Either conclusion, as controls.csv shows it: a control tested for design and not yet for operation is not
+        # tested.
         not_tested = package.controls.filter(
-            design_conclusion="not_tested").count()
+            Q(design_conclusion="not_tested") | Q(operating_conclusion="not_tested")).count()
         if altered or missing:
             integrity_line = (
                 f"DISCREPANCIES: {altered} altered, {missing} missing. "

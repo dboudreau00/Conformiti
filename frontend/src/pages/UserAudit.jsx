@@ -191,7 +191,15 @@ export default function UserAudit({ me }) {
     }
   }
 
+  // One save at a time for a row, in the order asked. A decision clicked straight after typing a note arrives while
+  // the note is still saving: it waits its turn, where it used to be dropped without a word.
+  const rowSaves = useRef({});
   async function saveItem(item, patch) {
+    const earlier = rowSaves.current[item.id];
+    let done;
+    const mine = new Promise((resolve) => { done = resolve; });
+    rowSaves.current[item.id] = mine;
+    if (earlier) await earlier;
     setSavingId(item.id);
     setMsg(null);
     try {
@@ -207,7 +215,11 @@ export default function UserAudit({ me }) {
       setMsg({ kind: "err", text: errorText(e, "Couldn't save that change.") });
       return false;
     } finally {
-      setSavingId(null);
+      done();
+      if (rowSaves.current[item.id] === mine) {
+        delete rowSaves.current[item.id];
+        setSavingId(null);
+      }
     }
   }
 
@@ -529,7 +541,6 @@ export default function UserAudit({ me }) {
                                 {editable ? (
                                   <DecisionControl
                                     item={it}
-                                    disabled={rowBusy}
                                     onChange={(decision) => saveItem(it, { decision })}
                                   />
                                 ) : (

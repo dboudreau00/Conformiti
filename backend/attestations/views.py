@@ -3,7 +3,7 @@ package is a draft, checked in the view because ``@action`` endpoints skip seria
 import tempfile
 
 from django.db import IntegrityError, transaction
-from django.db.models import F
+from django.db.models import F, Prefetch
 from django.http import FileResponse
 from django.utils import timezone
 from rest_framework import status, viewsets
@@ -317,6 +317,10 @@ class EvidencePackageViewSet(viewsets.ModelViewSet):
             package = EvidencePackage.objects.select_for_update().get(pk=package.pk)
             if package.status == EvidencePackage.Status.WITHDRAWN:
                 raise ValidationError({"detail": "This package is already withdrawn."})
+            # A draft was never disclosed, so there is nothing to withdraw: withdrawn, it would be a permanent row
+            # with no manifest that the export and the roll-forward still accept.
+            if package.status != EvidencePackage.Status.SEALED:
+                raise ValidationError({"detail": "Only a sealed package can be withdrawn. Delete the draft instead."})
             now = timezone.now()
             revoked = package.grants.filter(revoked_at__isnull=True).update(
                 revoked_at=now, revoked_by=request.user)
@@ -469,7 +473,9 @@ class PackageControlViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         return PackageControl.objects.filter(
             package__in=access.readable_packages(self.request.user)
-        ).select_related("package").prefetch_related("evidence", "samples")
+        ).select_related("package").prefetch_related(
+            # With its document: the integrity column reads each row's document, one query a row otherwise.
+            Prefetch("evidence", queryset=PackageEvidence.objects.select_related("document")), "samples")
 
     def create(self, request, *args, **kwargs):
         from rest_framework.exceptions import MethodNotAllowed
@@ -526,6 +532,10 @@ class PackageControlViewSet(viewsets.ModelViewSet):
             with transaction.atomic():
                 if touching_response:
                     lock_not_withdrawn(row.package)
+                # Written against the row as it is now. Saved from the copy read before the lock, the whole row goes
+                # back: the other side's field saved a moment earlier (the auditor's conclusion beside management's
+                # response), or the place a seal has just given the control.
+                serializer.instance = type(row).objects.select_for_update().get(pk=row.pk)
                 serializer.save(**extra)
 
     def perform_destroy(self, instance):

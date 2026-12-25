@@ -44,11 +44,16 @@ class VendorAssessmentSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["reviewed_by"]
 
+    def _merged(self, attrs, field):
+        """The value the row will hold: the request's, else the stored one, so a PATCH of one date is checked against
+        the other."""
+        return attrs[field] if field in attrs else getattr(self.instance, field, None)
+
     def validate(self, attrs):
-        start, end = attrs.get("period_start"), attrs.get("period_end")
+        start, end = self._merged(attrs, "period_start"), self._merged(attrs, "period_end")
         if start and end and end < start:
             raise serializers.ValidationError({"period_end": "The period cannot end before it starts."})
-        issued, expires = attrs.get("issued_at"), attrs.get("expires_at")
+        issued, expires = self._merged(attrs, "issued_at"), self._merged(attrs, "expires_at")
         if issued and expires and expires < issued:
             raise serializers.ValidationError({"expires_at": "Cannot expire before it was issued."})
         return attrs

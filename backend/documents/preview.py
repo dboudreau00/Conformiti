@@ -1,9 +1,11 @@
 """Preview of stored evidence with no HTML in the pipeline: Office files are parsed here, with the standard library,
 into a vocabulary the front end renders. PDFs and images stream inline only once their first bytes prove the type."""
+import csv
 import io
 import posixpath
 import re
 import zipfile
+import zlib
 import xml.etree.ElementTree as ET
 
 from .ooxml import MAX_ELEMENTS, XmlRefused, safe_fromstring, unescape_xstring
@@ -34,6 +36,11 @@ class PreviewError(Exception):
     """The file cannot be previewed; the message is safe to show to the user."""
 
 
+TEXT_EXTENSIONS = (".txt", ".md", ".csv", ".log", ".json")
+# A title ending in one of these names its own type; any other ending ("v1.2", "Rev. B") is part of the title.
+TITLE_EXTENSIONS = (".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".docx", ".xlsx") + TEXT_EXTENSIONS
+
+
 def kind_for(name, head):
     """How a file may be shown: its magic bytes decide, and the extension never overrides them."""
     ext = posixpath.splitext(name or "")[1].lower()
@@ -51,7 +58,7 @@ def kind_for(name, head):
         if ext == ".xlsx":
             return "xlsx"
         return None
-    if ext in (".txt", ".md", ".csv", ".log", ".json"):
+    if ext in TEXT_EXTENSIONS:
         return "text"
     return None
 
@@ -222,9 +229,11 @@ def _sheet_parts(zf):
     for sheet in wb.iter(f"{S}sheet"):
         rid = sheet.get(f"{R}id")
         target = targets.get(rid, "")
-        member = target if target.startswith("xl/") else "xl/" + target.lstrip("/")
-        if member.startswith("xl//"):
-            member = "xl/" + member[4:]
+        # A target is relative to xl/ unless it starts with "/", which is written from the package root.
+        if target.startswith("/"):
+            member = target[1:]
+        else:
+            member = target if target.startswith("xl/") else "xl/" + target
         sheets.append((sheet.get("name", "Sheet"), member))
         if len(sheets) >= MAX_SHEETS:
             break
@@ -278,7 +287,6 @@ def render_text(data, name=""):
     text = raw.decode("utf-8", "replace")
     ext = posixpath.splitext(name or "")[1].lower()
     if ext == ".csv":
-        import csv
         rows = list(csv.reader(io.StringIO(text)))[:MAX_SHEET_ROWS]
         return {"kind": "xlsx", "sheets": [{"name": "CSV", "rows": rows,
                                             "truncated": len(data) > MAX_TEXT_BYTES}]}
@@ -287,8 +295,10 @@ def render_text(data, name=""):
 
 def render(file_field, name):
     """Preview of an Office/text file, or ``{"kind": "pdf"|"image"}`` for streamable ones; raises PreviewError.
-    ``name`` is the document title, often typed without an extension; the stored file's name decides the kind then."""
-    if not posixpath.splitext(name or "")[1]:
+    ``name`` is the document title. The stored file's name decides the kind unless the title ends in a type the
+    preview reads: a title is often typed without one, and one with a dot in it ("Access Policy v1.2") ends in
+    something that is not a type."""
+    if posixpath.splitext(name or "")[1].lower() not in TITLE_EXTENSIONS:
         name = posixpath.basename(str(getattr(file_field, "name", "") or "")) or name
     with file_field.open("rb") as fh:
         head = fh.read(64)
@@ -301,8 +311,15 @@ def render(file_field, name):
         data = fh.read(MAX_UNZIPPED_BYTES + 1)
         if len(data) > MAX_UNZIPPED_BYTES:
             raise PreviewError("The file is too large to preview. Download it instead.")
-    if kind == "docx":
-        return render_docx(data)
-    if kind == "xlsx":
-        return render_xlsx(data)
-    return render_text(data, name)
+    try:
+        if kind == "docx":
+            return render_docx(data)
+        if kind == "xlsx":
+            return render_xlsx(data)
+        return render_text(data, name)
+    except PreviewError:
+        raise
+    except (csv.Error, ValueError, TypeError, RuntimeError, NotImplementedError, zlib.error) as exc:
+        # A file that is not laid out as its type says (an over-long CSV cell, a number where the format wants one, an
+        # encrypted or oddly compressed member) has no preview; it is not a server error.
+        raise PreviewError("The document's contents could not be read.") from exc

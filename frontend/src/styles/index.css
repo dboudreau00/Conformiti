@@ -280,7 +280,8 @@ body {
     @apply h-9 w-full rounded-lg border border-line bg-surface px-3 text-[13px] text-ink placeholder:text-faint;
     @apply transition-colors duration-150 ease-out focus:border-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 disabled:opacity-60;
   }
-  .input:enabled:hover:not(:focus) { border-color: rgb(var(--line-strong)); }
+  /* :where() keeps this at one class of weight, so a field's danger or warning border still wins while hovered. */
+  .input:where(:enabled:hover:not(:focus)) { border-color: rgb(var(--line-strong)); }
   .input-sm { @apply h-8 text-xs px-2.5; }
   /* The arrow is two gradients in --muted, so it follows the theme pack (a data-URI image cannot read a token). */
   select.input { @apply pr-8 appearance-none bg-no-repeat;

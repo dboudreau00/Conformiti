@@ -3,6 +3,7 @@ clear the HttpOnly refresh cookie, so sign-out takes anyone (CSRF-protected) and
 from django.conf import settings
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -41,9 +42,25 @@ class SessionView(APIView):
         return response
 
 
+class _SignOutAuthentication(cookie_auth.CookieJWTAuthentication):
+    """An access cookie that is present but refused (superseded, its account deleted, its workspace archived) leaves
+    the caller anonymous here. Raised, the refusal would answer 401 before the view ran, and the sign-out would clear
+    no cookie and revoke no refresh token."""
+
+    def authenticate(self, request):
+        # A Bearer header is the caller's own to send or leave off, and a dead one is still refused: this is for the
+        # cookie, which the browser attaches whatever state it is in.
+        if self.get_header(request) is not None:
+            return super().authenticate(request)
+        try:
+            return super().authenticate(request)
+        except AuthenticationFailed:
+            return None
+
+
 class SessionClearView(APIView):
-    """Sign out from any state (expired, absent or live session); 200 whenever the CSRF check passes."""
-    authentication_classes = [cookie_auth.CookieJWTAuthentication]
+    """Sign out from any state (expired, absent, refused or live session); 200 whenever the CSRF check passes."""
+    authentication_classes = [_SignOutAuthentication]
     permission_classes = [AllowAny]
     throttle_classes = []
 
@@ -98,13 +115,20 @@ def _record_logout_of(request, token):
 def end_all_sessions(user):
     """End every session of the account, refresh and access halves: for the recovery paths (password change or reset,
     MFA reset), where a hijacked tab's access token must stop too (M-4). Sign-out uses ``_blacklist_all`` instead."""
+    from django.contrib.auth import get_user_model
+    from django.db import transaction
     from django.utils import timezone
 
-    # Floored to the second: ``iat`` is whole seconds, so a stamp with microseconds would refuse the token minted in
-    # the same second, which is the one the person signing in again has just been handed.
-    user.sessions_valid_from = timezone.now().replace(microsecond=0)
-    user.save(update_fields=["sessions_valid_from"])
-    return _blacklist_all(user)
+    with transaction.atomic():
+        # The account's row is held while its tokens are revoked, and a refresh holds it while it rotates one
+        # (config/urls.py): a rotation in flight either finishes first, and its new token is revoked here, or waits
+        # and finds its own token revoked. Unheld, it could hand out a fresh token just after this list was read.
+        get_user_model()._base_manager.select_for_update().filter(pk=user.pk).first()
+        # Floored to the second: ``iat`` is whole seconds, so a stamp with microseconds would refuse the token minted
+        # in the same second, which is the one the person signing in again has just been handed.
+        user.sessions_valid_from = timezone.now().replace(microsecond=0)
+        user.save(update_fields=["sessions_valid_from"])
+        return _blacklist_all(user)
 
 
 def _blacklist_all(user):

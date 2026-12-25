@@ -23,7 +23,7 @@ from notifications.wording import count_of
 from . import access
 import django_filters as filters
 
-from config.personfilters import person
+from config.personfilters import IdFilterSet, person
 
 from .models import EvidencePackage, PackageGrant, PbcItem, PbcRequest
 from .serializers import PbcItemSerializer, PbcRequestSerializer
@@ -49,7 +49,7 @@ def _require_list_open(package):
         raise ValidationError({"detail": "This package is withdrawn; its request list is closed."})
 
 
-class PbcRequestFilter(filters.FilterSet):
+class PbcRequestFilter(IdFilterSet):
     """``assignee`` as a number, not a ModelChoiceFilter, which answers 400 for an id that is nobody and 200 for one
     that is somebody: an auditor may GET this collection and would learn who exists."""
 
@@ -149,6 +149,11 @@ class PbcRequestViewSet(viewsets.ModelViewSet):
         if not self._may_edit(user, req):
             raise PermissionDenied("Only framework managers, or the auditor who raised it while it is open or returned, "
                                    "can change this request.")
+        # Who answers a request is the organisation's to say. An auditor's field takes nobody (its choices are empty), so
+        # for them the only value it carries is "nobody", which would take the line away from the person working it.
+        if "assignee" in data and not access.can_assemble(user) \
+                and (data["assignee"].pk if data["assignee"] else None) != req.assignee_id:
+            raise PermissionDenied("Only the organisation can change who a request is assigned to.")
         extra = {}
         if "package_control" in data:
             row = data.get("package_control")

@@ -25,11 +25,9 @@ class PaddedBodyFieldNamesTests(APITestBase):
         body.update({"job_title": "Analyst", "role": self.roles["Auditor"].pk, "is_active": False})
         detail = self.patch_user(body)
         self.assertLessEqual(len(detail), MAX_DETAIL)
+        # The record's own fields are named, privileged ones first; names it does not take are counted (0.9.5ol).
         listed = detail.split(", set ", 1)[1]
-        self.assertTrue(listed.startswith("role, active status, "), listed)
-        shown, left = listed.rsplit(" and ", 1)
-        self.assertRegex(left, r"^\d+ more$")
-        self.assertEqual(len(shown.split(", ")) + int(left.split()[0]), 33)
+        self.assertEqual(listed, "role, active status and job title; 30 other names sent and ignored")
 
     def test_a_charset_parameter_does_not_hide_the_names_of_a_big_body(self):
         body = json.dumps({"pad": "x" * 70000, "role": self.roles["Auditor"].pk, "is_active": False})
@@ -42,7 +40,8 @@ class PaddedBodyFieldNamesTests(APITestBase):
 
     def test_a_long_key_cannot_use_up_the_width(self):
         detail = self.patch_user({"k" * 5000: 1, "role": self.roles["Auditor"].pk})
-        self.assertIn(", set role and k", detail)
+        self.assertTrue(detail.endswith(", set role; 1 other name sent and ignored"), detail)
+        self.assertNotIn("kkk", detail)
         self.assertLessEqual(len(detail), MAX_DETAIL)
 
     def test_password_fields_are_still_never_named_in_a_big_body(self):

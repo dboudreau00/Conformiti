@@ -89,6 +89,13 @@ class MeetingSeries(TenantModel):
     def __str__(self):
         return self.name
 
+    def expected_to_date(self, today):
+        """How many of the year's meetings should have been held by ``today``: the whole periods gone by. A quarterly
+        meeting is first expected once the first quarter has passed, not on New Year's Day, and the year's last one on
+        its last day."""
+        year_days = 366 if (today.year % 4 == 0 and (today.year % 100 != 0 or today.year % 400 == 0)) else 365
+        return min(self.required_per_year, self.required_per_year * today.timetuple().tm_yday // year_days)
+
 
 class MeetingMinute(TenantModel):
     tenant_parent = "series"
@@ -99,10 +106,22 @@ class MeetingMinute(TenantModel):
     attendees = models.TextField(blank=True, help_text="Comma-separated names.")
     notes = models.TextField(blank=True)
     file = models.FileField(upload_to="meeting-minutes/", null=True, blank=True)
+    # Malware scan state, as a document carries it (documents/monitor.py): the attached file is one the product serves,
+    # so the periodic re-scan opens it and a match quarantines it.
+    scan_status = models.CharField(max_length=10, default="unscanned")
+    scan_signature = models.CharField(max_length=200, blank=True)
+    scanned_at = models.DateTimeField(null=True, blank=True)
+    quarantined_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True,
         on_delete=models.SET_NULL, related_name="meeting_minutes_created",
     )
+
+    # How the scanner's audit entries and notices name this file.
+    scan_object_type = "meeting-minutes"
+
+    def scan_label(self):
+        return self.title or f"Minutes of {self.date.isoformat()}", "meeting minutes"
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

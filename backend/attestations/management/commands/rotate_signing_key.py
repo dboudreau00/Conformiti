@@ -10,6 +10,7 @@ from django.core.management.base import BaseCommand, CommandError
 from accounts import tenancy
 from accounts.models import Workspace
 from attestations import signing
+from attestations.models import SigningKey
 
 
 class Command(BaseCommand):
@@ -70,6 +71,10 @@ class Command(BaseCommand):
                 with tenancy.scoped(workspace):
                     info = signing.current_key_info(create=False)
                     if not info["key_id"]:
+                        continue
+                    # A workspace that has sealed nothing publishes no key, and gets its first at its first seal.
+                    # Registered here, the public key list would tell an anonymous caller which slugs exist.
+                    if not SigningKey.objects.filter(workspace=workspace).exists():
                         continue
                     row = signing.register_key(info["public_key"])
                     if options["label"]:

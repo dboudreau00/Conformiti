@@ -18,6 +18,14 @@ class CalendarEventSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["created_by"]
 
+    def __init__(self, *args, **kwargs):
+        """On a write, a document the caller cannot see counts as a missing id, except the one the event already links:
+        saving an event back must not need access to it."""
+        super().__init__(*args, **kwargs)
+        from documents.access import scope_document_field
+
+        scope_document_field(self, keep=getattr(self.instance, "document_id", None))
+
     def validate(self, attrs):
         start = attrs.get("date", getattr(self.instance, "date", None))
         end = attrs.get("end_date", getattr(self.instance, "end_date", None))

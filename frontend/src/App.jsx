@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { AnimatePresence } from "framer-motion";
-import api, { cookieMode, isAuthed, loadAuthConfig, logout, renewSession, session } from "./api/client.js";
+import api, { cookieMode, isAuthed, loadAuthConfig, logout, renewSession, session, tokenAccount } from "./api/client.js";
 import ErrorBoundary, { ChromeFallback } from "./components/ErrorBoundary.jsx";
 import { Backlight } from "./components/layout/Backlight.jsx";
 import { NotForAuditors } from "./components/layout/NotForAuditors.jsx";
@@ -225,6 +225,30 @@ export default function App() {
   useEffect(() => {
     loadAuthConfig().finally(() => setBooted(true));
   }, []);
+
+  // Another tab can change what this one works as: the workspace an administrator switched to, or the person signed
+  // in. Both are read from storage the tabs share at every request, so this tab would go on showing one workspace
+  // and one name while its saves land in another. It starts over instead, and shows what is true.
+  useEffect(() => {
+    if (!me) return undefined;
+    const startOver = () => window.location.reload();
+    function onStorage(e) {
+      if (e.key === "workspace" && e.newValue !== e.oldValue) startOver();
+      if (e.key === "access" && !cookieMode() && tokenAccount(e.newValue) !== String(me.id)) startOver();
+    }
+    // The cookie transport keeps nothing in storage to watch: ask who the session belongs to when the tab is looked
+    // at again.
+    function onShown() {
+      if (document.visibilityState !== "visible" || !cookieMode()) return;
+      session().then((s) => { if (s?.authenticated && s.username !== me.username) startOver(); }).catch(() => {});
+    }
+    window.addEventListener("storage", onStorage);
+    document.addEventListener("visibilitychange", onShown);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      document.removeEventListener("visibilitychange", onShown);
+    };
+  }, [me]);
 
   if (!booted) return <Waiting />;
   return (

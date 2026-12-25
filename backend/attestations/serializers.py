@@ -192,6 +192,13 @@ class PackageEvidenceSerializer(serializers.ModelSerializer):
     # Chosen when the artefact is pinned and never moves: re-parenting would put evidence inside a sealed package.
     package_control = ReadablePackageControlField()
 
+    def __init__(self, *args, **kwargs):
+        """On a write, a document the caller cannot see counts as a missing id."""
+        super().__init__(*args, **kwargs)
+        from documents.access import scope_document_field
+
+        scope_document_field(self)
+
     download_url = serializers.SerializerMethodField()
     integrity = serializers.SerializerMethodField()
 
@@ -363,6 +370,16 @@ class EvidencePackageSerializer(serializers.ModelSerializer):
             readable = set(access.readable_packages(user).values_list("pk", flat=True))
             self.context["_readable_package_ids"] = readable
         return readable
+
+    def __init__(self, *args, **kwargs):
+        """On a write, a package the caller cannot open counts as a missing id for the predecessor."""
+        super().__init__(*args, **kwargs)
+        from . import access
+
+        field = self.fields.get("prior_package")
+        request = self.context.get("request")
+        if field is not None and request is not None and request.method not in ("GET", "HEAD", "OPTIONS"):
+            field.queryset = access.readable_packages(request.user)
 
     def get_prior_package_readable(self, obj):
         """Whether the caller may open the predecessor, and so its comparison. Its id and name stay in the response:

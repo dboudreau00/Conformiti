@@ -36,9 +36,13 @@ class DocumentAdmin(admin.ModelAdmin):
 @admin.register(DocumentVersion)
 class DocumentVersionAdmin(admin.ModelAdmin):
     list_display = ("document", "version", "uploaded_by", "created_at")
-    readonly_fields = FILE_FIELDS
+    readonly_fields = FILE_FIELDS + SCAN_FIELDS
 
     def has_add_permission(self, request):
+        return False
+
+    # An archived version holds the bytes a sealed package pinned: nothing in the product deletes one.
+    def has_delete_permission(self, request, obj=None):
         return False
 
 
@@ -48,7 +52,7 @@ admin.site.register(FolderPermission)
 @admin.register(FormTemplate)
 class FormTemplateAdmin(admin.ModelAdmin):
     list_display = ("name", "category", "created_at")
-    readonly_fields = FILE_FIELDS
+    readonly_fields = FILE_FIELDS + SCAN_FIELDS
 
     def has_add_permission(self, request):
         return False

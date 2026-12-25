@@ -145,7 +145,8 @@ test.describe("appearance", () => {
     const packs = page.getByRole("group", { name: "Theme pack" });
     for (const name of ["Audit Ledger", "Nimbus", "Ledger Dark", "Obsidian"]) {
       const button = packs.getByRole("button", { name: new RegExp(`^${name}`) });
-      if (!(await button.count())) continue;
+      // Required, not skipped when missing: a pack that has gone from the list is what this test is here to catch.
+      await expect(button.first()).toBeVisible();
       await button.first().click();
       await page.waitForTimeout(150);
       await expect(button.first()).toHaveAttribute("aria-pressed", "true");
@@ -313,6 +314,26 @@ test.describe("appearance", () => {
     await page.getByRole("menuitemradio", { name: /Nimbus/ }).click();
     await page.waitForTimeout(150);
     expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("nimbus");
+  });
+
+  test("the saved effects choice is applied before the app loads, so the page never paints the other way first", async ({ page }) => {
+    // The app's own scripts are held back: what the page shows meanwhile is what theme-init.js alone set.
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    await page.route(/\/(assets\/[^/]+\.js|src\/main\.jsx)(\?.*)?$/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    const neon = () => page.evaluate(() => document.documentElement.dataset.neon);
+    await page.evaluate(() => { localStorage.setItem("theme", "conformiti"); localStorage.setItem("neon", "off"); });
+    await page.reload({ waitUntil: "commit" });
+    await expect.poll(neon).toBe("off");
+    await page.evaluate(() => localStorage.removeItem("neon"));
+    await page.reload({ waitUntil: "commit" });
+    await expect.poll(neon).toBe("on");
+    release();
+    await page.waitForLoadState("networkidle");
+    await page.unroute(/\/(assets\/[^/]+\.js|src\/main\.jsx)(\?.*)?$/);
   });
 
   test("neon effects start on, switch off from the top bar menu, stay off after a reload, and only the Conformiti packs offer them", async ({ page }) => {

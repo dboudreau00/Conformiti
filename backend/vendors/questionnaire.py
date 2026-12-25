@@ -212,6 +212,9 @@ def public_state(invite, request=None):
     }
 
 
+DRAFT_AUDIT_EVERY = timezone.timedelta(hours=1)
+
+
 def _require_live(invite):
     if invite is None:
         raise QuestionnaireError("unknown", "This questionnaire link is not valid.")
@@ -234,11 +237,15 @@ def save_draft(invite, answers, request=None):
         # must not write its draft over the answers that were filed.
         locked = QuestionnaireInvite.objects.select_for_update().get(pk=invite.pk)
         _require_live(locked)
+        previous = locked.saved_at
         locked.draft = clean
         locked.saved_at = timezone.now()
         locked.save(update_fields=["draft", "saved_at"])
     invite.draft, invite.saved_at = locked.draft, locked.saved_at
-    _audit(request, invite, "update", f"questionnaire draft for {invite.vendor.name} saved")
+    # One entry an hour at most. The page saves as the vendor types, and whoever holds the link is not signed in: an
+    # entry a save would let them fill a trail nobody can prune.
+    if previous is None or locked.saved_at - previous >= DRAFT_AUDIT_EVERY:
+        _audit(request, invite, "update", f"questionnaire draft for {invite.vendor.name} saved")
     return invite
 
 

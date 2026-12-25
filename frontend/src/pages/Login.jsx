@@ -136,7 +136,8 @@ export default function Login({ onDone }) {
     }
     if (!ticket) return;
     const next = params.get("next") || "/";
-    const safeNext = next.startsWith("/") && !next.startsWith("//") ? next : "/";
+    // A URL parser drops a tab or a line break, so "/<tab>/host" would read as "//host": no control character or space.
+    const safeNext = next.startsWith("/") && !next.startsWith("//") && !/[\u0000-\u0020\u007f\\]/.test(next) ? next : "/";
     window.history.replaceState(null, "", "/login");
     setBusy(true);
     redeemSso(ticket)

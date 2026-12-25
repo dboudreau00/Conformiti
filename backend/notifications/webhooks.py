@@ -1,7 +1,9 @@
 """Slack and Teams incoming webhooks. Every POST goes through ``config.outbound``: a bare ``https://`` check would let
 a stored URL point the server at its own network (REVIEWS.md (0.9.5 review), S-2)."""
+import atexit
 import json
 import logging
+import re
 import threading
 import time
 import urllib.error
@@ -95,6 +97,32 @@ def link(path):
     return f"{base}{path}" if base else ""
 
 
+# Deliveries still on their way. A management command (the daily scan from cron, a re-scan) returns as soon as it has
+# queued its posts, and a daemon thread dies with the process: at exit the ones still running are given time to finish.
+_pending = set()
+DRAIN_SECONDS = 20
+
+
+def _deliver_and_forget(jobs):
+    try:
+        _deliver(jobs)
+    finally:
+        _pending.discard(threading.current_thread())
+
+
+def drain(timeout=DRAIN_SECONDS):
+    """Wait, up to ``timeout`` seconds in all, for the deliveries already started."""
+    deadline = time.monotonic() + timeout
+    for thread in list(_pending):
+        try:
+            thread.join(max(0.0, deadline - time.monotonic()))
+        except Exception:  # a thread that never started: there is nothing to wait for
+            pass
+
+
+atexit.register(drain)
+
+
 def mrkdwn_text(value):
     """Escape the three characters Slack reserves: otherwise a name typed into the public questionnaire (``<!channel>``,
     ``<url|label>``) would mention the whole channel or plant a link."""
@@ -113,13 +141,20 @@ def slack_payload(title, text, facts=None, url="", severity="info"):
     return {"text": f"{mrkdwn_text(title)}: {mrkdwn_text(text)}"[:3000], "blocks": blocks}
 
 
+def card_text(value):
+    """Escape the characters an Adaptive Card reads as Markdown: otherwise a name typed into the public questionnaire
+    (``[label](url)``) would plant a link in the channel, as ``mrkdwn_text`` prevents for Slack."""
+    return re.sub(r"([\\`*_\[\]()])", r"\\\1", str(value))
+
+
 def teams_payload(title, text, facts=None, url="", severity="info"):
     body = [
-        {"type": "TextBlock", "text": title, "weight": "Bolder", "size": "Medium", "wrap": True},
-        {"type": "TextBlock", "text": text, "wrap": True},
+        {"type": "TextBlock", "text": card_text(title), "weight": "Bolder", "size": "Medium", "wrap": True},
+        {"type": "TextBlock", "text": card_text(text), "wrap": True},
     ]
     if facts:
-        body.append({"type": "FactSet", "facts": [{"title": str(k), "value": str(v)} for k, v in list(facts)[:10]]})
+        body.append({"type": "FactSet", "facts": [
+            {"title": card_text(k), "value": card_text(v)} for k, v in list(facts)[:10]]})
     card = {"$schema": "http://adaptivecards.io/schemas/adaptive-card.json", "type": "AdaptiveCard",
             "version": "1.4", "body": body}
     if url:
@@ -229,7 +264,9 @@ def post_event(event, title, text, *, facts=None, path="", severity="info", sync
             _post(channel, hook, payload, ev)
     else:
         def start():
-            threading.Thread(target=_deliver, args=(jobs,), daemon=True, name="conformiti-webhook").start()
+            thread = threading.Thread(target=_deliver_and_forget, args=(jobs,), daemon=True, name="conformiti-webhook")
+            _pending.add(thread)
+            thread.start()
 
         # robust=True: a failure to start the thread is logged, never raised into the request.
         transaction.on_commit(start, robust=True)

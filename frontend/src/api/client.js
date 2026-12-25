@@ -297,6 +297,17 @@ export function isAuthed() {
   return cookieMode() ? true : !!localStorage.getItem("access");
 }
 
+/** The account id the stored access token names (header transport), "" when there is none or it cannot be read. */
+export function tokenAccount(token = localStorage.getItem("access")) {
+  try {
+    const part = String(token || "").split(".")[1] || "";
+    const claims = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
+    return claims.user_id == null ? "" : String(claims.user_id);
+  } catch {
+    return "";
+  }
+}
+
 export async function session() {
   const { data } = await api.get("/auth/session/");
   return data;

@@ -20,7 +20,7 @@ from .models import (
     MANAGE,
     FormTemplate,
 )
-from config.personfilters import person
+from config.personfilters import IdFilterSet, person
 
 from .access import accessible_folder_ids
 from . import monitor
@@ -46,6 +46,16 @@ class Conflict(APIException):
     status_code = 409
     default_detail = "Someone else changed this at the same moment. Reload and try again."
     default_code = "conflict"
+
+
+def _refuse_if_sealed_evidence(documents, detail):
+    """Refuse a delete that would take evidence out of a sealed or withdrawn audit package. The package row would keep
+    its pin, but its file route, its verification and its export would answer for a document that is gone."""
+    from attestations.models import EvidencePackage
+
+    closed = (EvidencePackage.Status.SEALED, EvidencePackage.Status.WITHDRAWN)
+    if documents.filter(package_pins__package_control__package__status__in=closed).exists():
+        raise Conflict(detail)
 
 
 def _natural_key(name):
@@ -99,6 +109,11 @@ class FolderViewSet(viewsets.ModelViewSet):
             raise PermissionDenied(
                 "You need edit access to a folder to create a folder in it." if parent
                 else "Only folder managers can create top-level folders.")
+        # Naming an owner hands that person manage on the new folder, so it takes what changing an owner takes: manage.
+        # With edit alone it would be a self-service promotion, and from there the delete edit does not allow.
+        if serializer.validated_data.get("owner") is not None and not user.can_manage_folders \
+                and not (parent and parent.can_manage(user)):
+            raise PermissionDenied("You need manage access on a folder to name the owner of a folder in it.")
         # Ownership does not reach below the folder it is set on: whoever owns the parent owns what they make in it, or
         # they would create a folder they cannot see. Manage through a grant already reaches below, and ends with it.
         extra = {}
@@ -136,6 +151,9 @@ class FolderViewSet(viewsets.ModelViewSet):
         # Deleting a generated framework/category/control folder would cascade every document and grant beneath it.
         if instance.is_seeded:
             raise PermissionDenied("Framework folders cannot be deleted.")
+        _refuse_if_sealed_evidence(
+            Document.objects.filter(folder_id__in=instance.subtree_ids()),
+            "A document in this folder is evidence in a sealed audit package, so the folder cannot be deleted.")
         instance.delete()
 
     @action(detail=False, methods=["get"])
@@ -228,7 +246,7 @@ class FolderPermissionViewSet(viewsets.ModelViewSet):
         instance.delete()
 
 
-class DocumentFilter(filters.FilterSet):
+class DocumentFilter(IdFilterSet):
     """``owner`` filters as a plain number: a ModelChoiceFilter would tell an auditor whether an id is a person."""
 
     owner = person("owner_id")
@@ -270,6 +288,12 @@ class DocumentViewSet(viewsets.ModelViewSet):
             raise ValidationError({"folder": _missing_pk(folder.pk)})
         self._require_folder_edit(folder)
 
+    def perform_destroy(self, instance):
+        _refuse_if_sealed_evidence(
+            Document.objects.filter(pk=instance.pk),
+            "This document is evidence in a sealed audit package and cannot be deleted.")
+        instance.delete()
+
     def perform_create(self, serializer):
         folder = serializer.validated_data["folder"]
         self._require_target_folder(folder)
@@ -296,7 +320,12 @@ class DocumentViewSet(viewsets.ModelViewSet):
             self._require_target_folder(new_folder)
             self._require_folder_edit(serializer.instance.folder)
         before = serializer.instance.next_review_date
+        clock = (serializer.instance.review_cadence, serializer.instance.last_reviewed)
         doc = serializer.save()
+        # The review clock moves only with what it is computed from. Recomputed on every edit, a document never yet
+        # reviewed would count from today again, so correcting a typo would push its review out a whole cadence.
+        if (doc.review_cadence, doc.last_reviewed) == clock:
+            return
         doc.compute_next_review()
         fields = ["next_review_date"]
         # A changed review date needs fresh reminder windows, or the overdue sentinel silences every later reminder.

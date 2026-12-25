@@ -477,7 +477,11 @@ export default function Documents({ me }) {
   }
   // Stable, because the menu re-binds its listeners whenever it changes.
   const closeActions = useCallback(() => setActionsFor(null), []);
-  const refreshDocs = () => { if (folderId != null) loadDocs(folderId, { silent: true }); };
+  // The folder on screen when the refresh runs, not the one a write started in: an upload that finishes after the
+  // person has opened another folder must not put the first folder's rows under the second one's name.
+  const folderNow = useRef(folderId);
+  folderNow.current = folderId;
+  const refreshDocs = () => { if (folderNow.current != null) loadDocs(folderNow.current, { silent: true }); };
 
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState(null);

@@ -105,13 +105,20 @@ def normalise_ref(text):
     return t.upper() if re.match(r"^[a-z]", t) else t
 
 
+# How far down a sheet the column headings are looked for.
+HEADER_SEARCH_ROWS = 15
+
+
 def _score_header(name, hints):
     h = _norm(name)
     best = 0
     for phrase in hints:
         if h == phrase:
             return 100 + len(phrase)
-        if phrase in h:
+        # A short hint counts as a whole word only: "id" is in "provider" and "guidance", "req" in "required".
+        found = (re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", h) if len(phrase) <= 3
+                 else phrase in h)
+        if found:
             best = max(best, 50 + len(phrase))
     return best
 
@@ -204,6 +211,14 @@ def recognise(filename, data, vendor_name="", control_refs=None):
     ``control_refs`` is ``{normalised_ref: control_id}`` for the framework the user picked."""
     header, body = _split(parse_upload(filename, data))
     assigned, report = recognise_headers(header, vendor_name)
+    # A matrix often opens with a title or a line of instructions: when a row a little further down reads more like
+    # the headings (a control column, and more columns recognised than the first row gives), that row is the header.
+    header_row = 1
+    for offset, line in enumerate(body[:HEADER_SEARCH_ROWS]):
+        found, found_report = recognise_headers(line, vendor_name)
+        if "control" in found and len(found) > len(assigned if "control" in assigned else {}) and len(found) >= 2:
+            assigned, report, header_row = found, found_report, offset + 2
+    body = body[header_row - 1:]
     _promote_mark_columns(assigned, report, body)
     if "control" not in assigned:
         return {
@@ -223,7 +238,7 @@ def recognise(filename, data, vendor_name="", control_refs=None):
         i = assigned.get(role)
         return line[i] if i is not None and i < len(line) else ""
 
-    for n, line in enumerate(body, start=2):
+    for n, line in enumerate(body, start=header_row + 1):
         raw_ref = str(cell(line, "control") or "").strip()
         if not raw_ref:
             continue
@@ -268,13 +283,19 @@ def recognise(filename, data, vendor_name="", control_refs=None):
             "provider_statement": provider_statement[:4000],
             "customer_statement": customer_statement[:4000],
         })
+    # A control named on more than one line: only one line can be saved for it, so the person is told which.
+    seen, repeated = set(), []
+    for row in rows:
+        if row["control_id"] and row["control_id"] in seen and row["ref"] not in repeated:
+            repeated.append(row["ref"])
+        seen.add(row["control_id"])
     return {
         "columns": report,
         "rows": rows,
         "summary": {
             "total": len(rows), "matched": matched, "unmatched": unmatched,
             "unrecognised_responsibility": unrecognised, "truncated": truncated,
-            "row_limit": MAX_ROWS,
+            "row_limit": MAX_ROWS, "header_row": header_row, "repeated": repeated,
         },
     }
 

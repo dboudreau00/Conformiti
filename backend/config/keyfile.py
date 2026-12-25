@@ -36,7 +36,7 @@ def _unlink(path):
         pass
 
 
-def _link(source, destination):
+def _link(source, destination, claim=None):
     """Hard-link ``source`` as ``destination`` (an exclusive create where links fail):
     True when this process took the name."""
     try:
@@ -46,13 +46,21 @@ def _link(source, destination):
         return False
     except OSError:
         pass
-    try:
-        fd = os.open(str(destination), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
+    # No hard links here. An exclusive create leaves the name empty until it is written, and a process that read it in
+    # that moment would take ``claim`` and fill the file with its own text: the claim is held across both steps.
+    if claim is not None and not _take(claim):
         return False
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(Path(source).read_text(encoding="utf-8"))
-    return True
+    try:
+        try:
+            fd = os.open(str(destination), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            return False
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(Path(source).read_text(encoding="utf-8"))
+        return True
+    finally:
+        if claim is not None:
+            _unlink(claim)
 
 
 #: Windows raises PermissionError, not FileExistsError, for a name whose file is still being deleted.
@@ -104,7 +112,7 @@ def _place(path, tmp, text):
         if current is not None and current.strip():
             return current
         if current is None:
-            if _link(tmp, path):
+            if _link(tmp, path, claim):
                 return text
             continue                             # lost the race: read the winner's
         if _take(claim):

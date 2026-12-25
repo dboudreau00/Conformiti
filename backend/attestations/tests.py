@@ -331,7 +331,8 @@ class DisclosureBoundaryTests(PackageTestBase):
         before = PackageEvidence.objects.count()
         denied = c.post("/api/package-evidence/",
                         {"package_control": other_row.pk, "document": hidden.pk}, format="json")
-        self.assertEqual(denied.status_code, 403)
+        # Answered as a missing id (0.9.5ol): a 403 would say that the document exists.
+        self.assertEqual(denied.status_code, 400)
         self.assertEqual(PackageEvidence.objects.count(), before)
 
         # Rolling the package forward meets the same hidden document and reports it the same way.

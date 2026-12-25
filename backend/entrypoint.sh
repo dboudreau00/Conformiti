@@ -46,8 +46,9 @@ log "Seeding control libraries, roles and folder tree in every workspace"
 # organisation on the installation at boot, not only Default.
 python manage.py seed_frameworks --with-folders --all-workspaces
 
+# Every usual spelling of on, as the scanner switch below and the settings read it: True, YES and On too.
 case "${SEED_DEMO_DATA:-false}" in
-  1|true|TRUE|yes|on)
+  1|true|True|TRUE|yes|Yes|YES|on|On|ON)
     # Worded as a check because on a workspace remove_demo_data retired,
     # bootstrap_demo seeds nothing and its own next line says so.
     log "SEED_DEMO_DATA=true: running bootstrap_demo (it seeds or refreshes the demo, or says why not)"
@@ -126,7 +127,10 @@ elif [ -n "${DJANGO_SUPERUSER_USERNAME:-}" ] || [ -n "${DJANGO_SUPERUSER_PASSWOR
   log "!! with only one of them no superuser is created."
 fi
 
-python manage.py generate_folder_tree >/dev/null 2>&1 || log "generate_folder_tree skipped (tree root not writable)"
+# The command's own last line says why it failed: an unwritable tree root is the usual cause, not the only one.
+tree_err="$(mktemp)"
+python manage.py generate_folder_tree >/dev/null 2>"$tree_err" || log "generate_folder_tree skipped: $(tail -n 1 "$tree_err")"
+rm -f "$tree_err"
 python manage.py collectstatic --noinput >/dev/null
 
 # Say at boot whether the scanner is reachable, rather than at the first upload.

@@ -1,10 +1,11 @@
 # Security and code reviews
 
-This document consolidates eight review records of Conformiti core: one
+This document consolidates nine review records of Conformiti core: one
 internal line-by-line review (0.2.0), six independent reviews (an
 adversarial review of 0.9.0, a source review of 0.9.5, and four further
-source reviews closed in 0.9.5f, 0.9.5h, 0.9.5i and 0.9.5oc), and an
-engineering review of 0.9.5oi closed in 0.9.5oj. For each review it gives
+source reviews closed in 0.9.5f, 0.9.5h, 0.9.5i and 0.9.5oc), an
+engineering review of 0.9.5oi closed in 0.9.5oj, and an internal source
+review of 0.9.5ok closed in 0.9.5ol. For each review it gives
 the method, every finding, and where the finding stands today.
 
 The finding identifiers (S-1, M-4, L-8 and so on) are the ones the code, the
@@ -17,8 +18,8 @@ do, with the release reviewed given in the heading. SECURITY.md lists the same
 reviews by the release each one reviewed, so its 0.9.5e review is the "0.9.5f
 review" here.
 
-**Status means status at v0.9.5ma (HEAD b580826)**, except in the 0.9.5oc
-and 0.9.5oj sections, which give it at the release that closed them. How a
+**Status means status at v0.9.5ma (HEAD b580826)**, except in the 0.9.5oc,
+0.9.5oj and 0.9.5ol sections, which give it at the release that closed them. How a
 status was set:
 
 - *Fixed*: the named function, setting or file was read at that commit and
@@ -49,6 +50,7 @@ so.
 | 0.9.5i, sixth independent | independent | 0.9.5h | 3 | 3 | 0 | 0 | 0.9.5i |
 | 0.9.5oc, seventh independent | independent | 0.9.5ob | 70 (6 not defects as reported) | 62 | 2 deferred | 0 | 0.9.5oc |
 | 0.9.5oj, engineering review | engineering | 0.9.5oi | 5 | 4 in full, 1 in part | 1 part (F1) | 0 | 0.9.5oj |
+| 0.9.5ol, source review | internal | 0.9.5ok | 76 | 65 in full, 9 in part | 2 (A16, B7), and the 9 parts | 0 | 0.9.5ol |
 
 Notes on the counts:
 
@@ -445,6 +447,121 @@ requests were not run against each other.
 
 ---
 
+## 0.9.5ol review: source review of 0.9.5ok, closed in 0.9.5ol
+
+Source review of 0.9.5ok (cdb59a9), dated 2026-12-24, closed in 0.9.5ol. It was
+run by the maintainer with four automated reviewers, so it is counted as
+internal: one read accounts, configuration, the audit trail, governance,
+integrations and the installers (A), one the packages, documents, controls,
+vendors and notifications (B), one the web application (C), and one went
+through the whole product for security alone (S). They reported 76 defects:
+2 high, 23 medium, 51 low. 65 are fixed, 9 fixed in part and 2 left as they
+are, for the reasons under "Deferred and accepted".
+
+The reviewers read the source and ran existing tests only, so each finding
+arrived as a trace through the code. Fixing them is what tested them: each
+backend fix that changes behaviour has a test, in the app's
+`tests_review_095ol.py`, that fails on 0.9.5ok. The web application's fixes
+were checked by reading and by the browser suite, which gained a test for C1
+and three tightened ones; the others have no test of their own. A9 was not
+run under Docker, and A10 and B16 were tested by replaying the losing request
+from a copy of the row read before the other committed, not by running two
+requests against each other.
+
+Fifteen of the findings were an earlier fix applied in one place and not the
+place beside it: S1 (0.9.0 H-11), S2 (0.9.5f M-4), S3 and S5 (0.9.5f H-1), S8
+(0.9.5oc FIL-03), S9 (0.9.5oc FIL-07), S10 and S11 (0.9.5 S-1), S12 and S13
+(0.9.5h M-2, 0.9.0 H-9), A2 (0.2.0 C-06), A3 (0.9.5oc AUTH-01), A11 (0.9.5oc
+OPS-06), B21 (0.9.5oc SEA-06), C7 (0.9.5oc WEB-11) and C18 (0.9.5oc WEB-10).
+
+| ID | Sev | Finding | Status at 0.9.5ol |
+|---|---|---|---|
+| S1 | medium | Naming a folder's owner on create took only edit access, which made edit into manage | Fixed |
+| S2 | medium | A password changed on the admin's own page, or with `changepassword`, ended no session and left no entry | Fixed |
+| S3 | medium | The current-password check on `change_password` had no limit on attempts | Fixed |
+| S4 | low | A workspace administrator could take over a staff account that signs in to the Django admin | Fixed |
+| S5 | low | An administrator could set their own password and reset their own two-factor with no proof | Fixed |
+| S6 | low | The audit entry of a write named whatever keys the request carried | Fixed |
+| S7 | low | Anonymous callers could write audit entries, with their own text on a failed single sign-on | Fixed. The questionnaire's draft saves write one entry an hour at most |
+| S8 | low | Files on meeting minutes were never re-scanned or checked for quarantine | Fixed (governance migration 0005) |
+| S9 | low | A hidden id answered differently from a missing one on four filters and four writes | Fixed |
+| S10 | low | The Teams card did not escape Markdown | Fixed |
+| S11 | low | The Workspace admin form showed the webhook URLs in clear | Fixed |
+| S12 | low | An auditor could clear the assignee of a request they raised | Fixed |
+| S13 | low | The feed and the reminder kept reaching an auditor assignee after their grant ended | Fixed |
+| S14 | low | Runnable Windows file types were missing from the refused list, and a renamed macro part passed | Fixed |
+| S15 | low | The post sign-in path accepted control characters; only a dependency stopped the redirect | Fixed |
+| A1 | medium | The installers could offer the demo data to a kept database | Fixed |
+| A2 | medium | A workspace whose derived slug was taken answered 500 | Fixed |
+| A3 | medium | A refresh for a deleted account answered 500, which the client read as the server being down | Fixed |
+| A4 | medium | Re-linking an identity stored with a trailing slash added a second record | Fixed |
+| A5 | low | Sign-out answered 401 and cleared nothing when the access cookie was refused | Fixed |
+| A6 | low | A one-time code sent as a JSON number answered 500 | Fixed |
+| A7 | low | A long digit string or an unreadable member in a risk import answered 500 | Fixed |
+| A8 | low | `LastAdministratorLockTests` could not fail | Fixed |
+| A9 | low | `restore.sh` could recreate a changed container before recording what was running | Fixed (not run under Docker) |
+| A10 | low | A token rotation in flight could outlive `end_all_sessions` | Fixed (both now hold the account's row; two requests were not run against each other) |
+| A11 | low | `SEED_DEMO_DATA=True` was read as off, and a folder tree failure was always reported as one cause | Fixed |
+| A12 | low | `NUM_PROXIES` blank gave a traceback; a blank boolean reads as off whatever its default | Fixed in part. `NUM_PROXIES` fixed; blank booleans are under "Deferred and accepted" |
+| A13 | low | `install.ps1 -Reset` reported a clean slate when a delete had failed | Fixed |
+| A14 | low | Nothing pruned the session rows single sign-on creates | Fixed |
+| A15 | low | The user list, the access review snapshot and its list ran queries per row | Fixed in part. The user list is fixed; the two access review counts remain |
+| A16 | low | The access review does not list administrators who work across workspaces | Left as it is, see "Deferred and accepted" |
+| A17 | low | The demo package was stored as manifest version 1 while its manifest says 4 | Fixed |
+| A18 | low | Two checks were weaker than their names | Fixed in part. The CI step now checks that the demo loaded; the settings test is still a text match |
+| A19 | low | Where hard links fail, two processes could end with different keys | Fixed |
+| A20 | low | Demo removal deleted files inside its transaction | Fixed |
+| B1 | high | Deleting a document or a folder above it took evidence out of sealed packages | Fixed |
+| B2 | medium | A draft package could be withdrawn | Fixed |
+| B3 | medium | Any edit to a never-reviewed document reset its review date | Fixed |
+| B4 | medium | A dismissed notification never returned | Fixed |
+| B5 | medium | A spreadsheet with sheets addressed from the package root previewed as empty | Fixed |
+| B6 | medium | A title with a dot in it had no preview | Fixed |
+| B7 | medium | A questionnaire the vendor submitted counted as assurance before anyone read it | Left as it is, see "Deferred and accepted". `assurance` now counts such questionnaires apart, as `unread` |
+| B8 | medium | Export and seal do all their file work inside the request | Fixed in part. Evidence already compressed is stored, not deflated again; the work is still done in the request |
+| B9 | medium | A matrix file naming a control twice saved the second line over the first | Fixed |
+| B10 | low | The matrix export ignored the screen's framework and the layout's own | Fixed |
+| B11 | medium | Listing package controls ran a query per evidence row | Fixed |
+| B12 | low | The notification feed ran a count per vendor, series and open review | Fixed in part. Vendors and series are grouped; the open review count remains |
+| B13 | low | A bridge letter with no end date did not close the gap | Fixed |
+| B14 | low | The bundle README's "Not tested" count read one conclusion only | Fixed |
+| B15 | low | Three malformed files gave 500 from the preview | Fixed |
+| B16 | low | A response or a conclusion saved the whole row from a copy read before the lock | Fixed |
+| B17 | low | From a command, a webhook was sent by a thread the process did not wait for | Fixed |
+| B18 | low | "Meeting cadence behind" fired on 1 January for every series | Fixed |
+| B19 | low | A PATCH of one assessment date was not checked against the other | Fixed |
+| B20 | low | Scan fields were editable in the admin on versions and templates, and a version could be deleted there | Fixed |
+| B21 | low | Key rotation registered a key for workspaces that never sealed | Fixed |
+| B22 | low | Two tests could not fail for what they name | Fixed |
+| B23 | low | The matrix import took row 1 as the headings and matched short hints inside words | Fixed |
+| C1 | high | The vendor edit form survived a change of vendor and saved onto the other one | Fixed |
+| C2 | medium | Two date fields saved on every change, so a typed year saved the year 2 | Fixed |
+| C3 | medium | A tab did not notice another tab changing workspace or account | Fixed |
+| C4 | medium | A file chosen for one meeting series was attached under another | Fixed |
+| C5 | medium | A reload after a slow save used the selection the save began with | Fixed |
+| C6 | medium | "Load more" on the audit log repeated entries | Fixed |
+| C7 | medium | Moments were shown as the server's calendar day outside the Vendors page | Fixed |
+| C8 | medium | Every PDF page was kept drawn at full resolution | Fixed (memory not measured) |
+| C9 | low | "Compute digest" could label another document | Fixed |
+| C10 | low | Closing the viewer early leaked the file's object URL | Fixed |
+| C11 | low | Unsaved vendor work was dropped on a tab or vendor switch | Fixed in part. The matrix asks first; questionnaire answers typed on the organisation's side do not |
+| C12 | low | A decision clicked straight after typing a note was ignored | Fixed in part. Fixed on the access review; a control's status and owner selects still wait out a save |
+| C13 | low | Ctrl+K opened search over a dialog and one Escape closed both | Fixed |
+| C14 | low | The Jira form kept the typed address after a save | Fixed |
+| C15 | low | Hovering an invalid field lost its error border (0.9.5ok) | Fixed |
+| C16 | low | Five browser tests could not fail or hid errors | Fixed in part. Three tightened; the error watch still covers one page per test, and motion is still reduced in every spec |
+| C17 | low | Selecting a risk scrolled smoothly whatever the motion setting | Fixed |
+| C18 | low | Each row action reloaded the whole user list, and most lists do not say when they are cut short | Fixed in part. The row is refreshed in place; the cut-short notice is still on two screens only |
+
+Five existing tests asserted the behaviour a fix changed, and were changed
+with it: two in `audit/tests_review_095oc.py` (a padded body is now counted,
+not listed), one each in `compliance/tests.py` and `attestations/tests.py` (a
+hidden document is now a 400, not a 403) and one in
+`notifications/tests_channels.py` (a dismissal is stored with its
+occurrence).
+
+---
+
 ## Deferred and accepted
 
 Every finding that is not fixed, and every decision the reviews name as
@@ -647,6 +764,52 @@ Confirmed and not reopened by that review, status today:
   new manifest version that changes what management signs; it waits for a
   decision of its own.
 
+### From the 0.9.5ol review
+
+- A16, left as it is: an access review lists the accounts of its workspace,
+  and an administrator who works across workspaces can act in it without
+  being one of them. Listing them means rows a reviewer cannot decide on (a
+  "revoke" there would switch off a platform administrator), which is a
+  change to the review's model and screen, not a correction. Until then the
+  review is evidence of the workspace's own accounts.
+- A12, the part left as it is: a boolean setting given as an empty value
+  (`BEHIND_TLS=`) reads as off whatever its default. Reading it as unset
+  would turn the HTTPS redirect on for an installation that has that line
+  and serves plain HTTP, at an upgrade. `.env.example` leaves no boolean
+  blank.
+- B8, the part left as it is: sealing and exporting still do their work
+  inside the request. Evidence that is already compressed is no longer
+  deflated again, which was most of the time; a package of several
+  gigabytes can still pass the 90 second limit. Moving both to the worker
+  changes the API (the answer would no longer be the file) and waits for a
+  decision.
+- A15 and B12, the parts left as they are: two counts per access review row
+  and one per open review in the feed. They grow with the number of reviews,
+  not of controls or people.
+- A18, the part left as it is:
+  `test_session_authentication_is_not_a_production_default` still reads the
+  settings file as text.
+- C11, C12, C16 and C18, the parts left as they are: answers typed into a
+  questionnaire on the organisation's side are still dropped by a tab
+  switch; a control's status and owner selects are still disabled while
+  another field of it saves; the browser suite's error watch covers the page
+  each test opens and not a second one, and every spec runs with motion
+  reduced; a list cut short at 2,500 rows says so on two screens only.
+- B7, left as it is: a questionnaire a vendor submitted through its public
+  link counts as current assurance before anyone has reviewed it, so a
+  vendor's own answers improve its posture and its risk rating. The posture
+  word is read outside this code as well: an add-on that chases vendors for
+  a missing report by email decides from it, and would go on writing to a
+  vendor who had just answered. The change has to be made on both sides
+  together. Until then `assurance` reports such questionnaires as `unread`,
+  so a reader can tell reviewed assurance from received.
+- B18, decided while fixing: a meeting is expected once its period has
+  passed, counted in days, so a quarterly meeting is first behind in April
+  and a yearly one only on the year's last day.
+- C7, decided while fixing: a moment is shown as the reader's calendar day
+  everywhere, the rule the Vendors page already followed. The audit log's
+  date and time stay as the server wrote them, as before.
+
 ---
 
 ## Re-verifying
@@ -673,6 +836,7 @@ The test modules that lock each review:
 | 0.9.5i | `accounts/tests_review_095i.py`, `tools/validate.py` (backup script rule) |
 | 0.9.5oc | each app's `tests_review_095oc*.py`, `attestations/tests_seals_095oc.py`, `compliance/tests_responsibility_095oc.py`, `accounts/tests_saml.py`, `calendar_app/tests.py`, `e2e/tests/` (account-lookup, auth-client, auth-session, calendar-span, risk-link, tab-title), `tools/validate.py` (pinned actions, worker and beat secrets), the compose job in `.github/workflows/ci.yml` |
 | 0.9.5oj | `attestations/tests.py` (`DisclosureBoundaryTests`), `attestations/tests_rollforward.py`, `vendors/tests_questionnaire.py` (`LateWriteTests`) |
+| 0.9.5ol | each app's `tests_review_095ol.py` (accounts, attestations, audit, config, documents, governance, notifications, vendors), `e2e/tests/vendors.spec.js` (the vendor edit form), `e2e/tests/settings.spec.js`, `e2e/tests/shell.spec.js` |
 
 Rows that no test in the tree locks, for a reader who wants to add one: 0.9.0
 H-6 and H-14 (a rotating `X-Forwarded-For` against a throttle), H-8

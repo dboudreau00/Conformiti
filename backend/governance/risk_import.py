@@ -5,6 +5,7 @@ import io
 import posixpath
 import re
 import zipfile
+import zlib
 import xml.etree.ElementTree as ET
 from datetime import date, timedelta
 
@@ -214,7 +215,8 @@ def _read_xlsx(data):
     except (ET.ParseError, XmlRefused):
         # XmlRefused: a DOCTYPE, which a spreadsheet never needs and an entity-expansion attack depends on.
         raise ValueError("The .xlsx file is corrupt or unreadable.")
-    except zipfile.BadZipFile:
+    except (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError):
+        # A member that does not inflate, is encrypted, or is packed in a way zipfile does not read.
         raise ValueError("The .xlsx file is corrupt or unreadable.")
     rows = []
     for row_el in root.iter(f"{_XLSX_NS}row"):
@@ -267,7 +269,8 @@ def _norm_scale(value, field, row_n, issues):
     v = (value or "").strip().lower()
     if not v:
         return None
-    if re.fullmatch(r"\d+(\.0+)?", v):
+    # Bounded: a cell of hundreds of digits is a float too large to turn into an integer.
+    if re.fullmatch(r"\d{1,9}(\.0{1,9})?", v):
         n = int(float(v))
         if 1 <= n <= 5:
             return n
@@ -304,7 +307,7 @@ def _norm_date(value, field, row_n, issues):
     if not v:
         return None
     # A date-time cell carries a fractional serial (45658.5 is midday): the integer day is the date.
-    if re.fullmatch(r"\d+(\.\d+)?", v):
+    if re.fullmatch(r"\d{1,9}(\.\d{1,12})?", v):
         d = _excel_serial_to_date(int(float(v)))
         if d:
             return d

@@ -858,10 +858,11 @@ class Command(BaseCommand):
 
         assign_paths(package)
         package.refresh_from_db()
-        raw = canonical_bytes(build_manifest(package))
+        payload = build_manifest(package)
+        raw = canonical_bytes(payload)
         package.manifest_json = raw.decode("utf-8")
         package.manifest_sha256 = sha256_hex(raw)
-        package.manifest_version = 1
+        package.manifest_version = payload["manifest_version"]
         package.manifest_algorithm = "sha256"
         package.save(update_fields=[
             "manifest_json", "manifest_sha256", "manifest_version", "manifest_algorithm",

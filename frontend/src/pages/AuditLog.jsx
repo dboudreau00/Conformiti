@@ -118,7 +118,10 @@ export default function AuditLog({ me }) {
       const results = data.results || data;
       setList((prev) => {
         const base = p === 1 ? [] : prev.rows;
-        return { rows: base.concat(results), from: base.length };
+        // Pages are counted from the newest entry, so every entry written since the first page pushes one already
+        // on screen onto the next page: leave those out.
+        const held = new Set(base.map((row) => row.id));
+        return { rows: base.concat(results.filter((row) => !held.has(row.id))), from: base.length };
       });
       setNext(data.next || null);
       setTotal(data.count ?? results.length);

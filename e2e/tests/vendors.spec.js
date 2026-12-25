@@ -189,3 +189,22 @@ test.describe("responsibility matrix (RACI)", () => {
     expect((await download).suggestedFilename()).toBe("responsibility-matrix.csv");
   });
 });
+
+test.describe("the vendor edit form", () => {
+  test("opening another vendor closes the form, so one vendor's details are never saved onto another", async ({ page }) => {
+    await open(page, "/vendors", "Vendors");
+    const main = page.getByRole("main");
+    const detailOf = () => page.waitForResponse((r) => /\/api\/vendors\/\d+\/$/.test(new URL(r.url()).pathname));
+    let loaded = detailOf();
+    await page.getByRole("button", { name: /Okta/ }).click();
+    await loaded;
+    await main.getByRole("button", { name: "Edit", exact: true }).click();
+    const save = main.getByRole("button", { name: "Save changes", exact: true });
+    await expect(save).toBeVisible();
+    loaded = detailOf();
+    await page.getByRole("button", { name: /Stripe/ }).click();
+    await loaded;
+    await expect(main.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+    await expect(save).toHaveCount(0);
+  });
+});

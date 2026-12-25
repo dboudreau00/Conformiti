@@ -409,9 +409,12 @@ class LastAdministratorLockTests(TestCase):
 
         seen = []
         original = QuerySet.select_for_update
+        # A TestCase already runs inside transactions, so "in a transaction" is true whatever the view does: what shows
+        # the view's own is a savepoint beyond the ones the test itself holds.
+        held = len(connection.savepoint_ids)
 
         def record(queryset, *args, **kwargs):
-            seen.append((queryset.model.__name__, kwargs, connection.in_atomic_block))
+            seen.append((queryset.model.__name__, kwargs, len(connection.savepoint_ids) > held))
             return original(queryset, *args, **kwargs)
 
         patch = mock.patch.object(QuerySet, "select_for_update", record)

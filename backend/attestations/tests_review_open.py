@@ -1,8 +1,10 @@
 """The in-app signature check against the published key list, and the seal's row lock."""
+from unittest import mock
+
 from accounts import tenancy
 from accounts.models import Workspace
 
-from . import signing
+from . import signing, views
 from .models import EvidencePackage, SigningKey
 from .tests import PackageTestBase
 
@@ -79,8 +81,11 @@ class SealLockTests(PackageTestBase):
         EvidencePackage.objects.filter(pk=self.package.pk).update(
             status=EvidencePackage.Status.SEALED)
 
-        r = self.manager_client.post(f"/api/evidence-packages/{self.package.pk}/seal/",
-                                     {"assertion": "A" * 80}, format="json")
+        # The view is handed the copy from before: without that it would read the row afresh, and its first plain
+        # check would refuse the seal whether or not the row lock re-read it.
+        with mock.patch.object(views.EvidencePackageViewSet, "get_object", return_value=stale):
+            r = self.manager_client.post(f"/api/evidence-packages/{self.package.pk}/seal/",
+                                         {"assertion": "A" * 80}, format="json")
         self.assertEqual(r.status_code, 400, r.data)
         self.assertIn("read-only", str(r.data))
 

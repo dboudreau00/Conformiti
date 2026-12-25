@@ -148,9 +148,17 @@ def run_vendor_scan(dry_run=False):
     return chased
 
 
-def _notify_pbc(req, days, overdue, window=None):
+def _assignee_reads(req):
+    """Whether the person a request is assigned to may still read it: an auditor whose grant was revoked or ran out
+    may not, and is not written to about it."""
+    from attestations import access as package_access
+
+    return bool(req.assignee) and package_access.readable_pbc_requests(req.assignee).filter(pk=req.pk).exists()
+
+
+def _notify_pbc(req, days, overdue, window=None, to_assignee=True):
     recipients = []
-    if req.assignee and req.assignee.email:
+    if to_assignee and req.assignee and req.assignee.email:
         recipients.append(req.assignee.email)
     recipients.append(compliance_inbox())
     if overdue:
@@ -203,7 +211,7 @@ def run_pbc_scan(dry_run=False):
         if not claimed:
             continue
         try:
-            _notify_pbc(req, days, overdue=overdue, window=window)
+            _notify_pbc(req, days, overdue=overdue, window=window, to_assignee=_assignee_reads(req))
         except Exception:
             logger.exception("PBC reminder failed for request %s; will retry next run", req.pk)
             PbcRequest.objects.filter(pk=req.pk, reminders_sent=sent).update(reminders_sent=before)
@@ -263,13 +271,13 @@ SEVERITY_ORDER = ("critical", "high", "medium", "low", "info")
 def digest_items(user):
     """The person's tray as the bell shows it: computed now, dismissed items left out."""
     from .models import NotificationReceipt
-    from .notifications import build
+    from .notifications import build, receipt_key
 
     items = build(user)
     dismissed = set(NotificationReceipt.objects.filter(
-        user=user, key__in=[i["key"] for i in items], dismissed_at__isnull=False,
+        user=user, key__in=[receipt_key(i) for i in items], dismissed_at__isnull=False,
     ).values_list("key", flat=True))
-    return [i for i in items if i["key"] not in dismissed]
+    return [i for i in items if receipt_key(i) not in dismissed]
 
 
 def run_digests(dry_run=False, today=None):

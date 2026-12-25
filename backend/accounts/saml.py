@@ -24,7 +24,8 @@ NS = {
     "md": "urn:oasis:names:tc:SAML:2.0:metadata",
 }
 BEARER = "urn:oasis:names:tc:SAML:2.0:cm:bearer"
-SUCCESS = "urn:oasis:names:tc:SAML:2.0:status:Success"
+STATUS_PREFIX = "urn:oasis:names:tc:SAML:2.0:status:"
+SUCCESS = STATUS_PREFIX + "Success"
 EMAIL_FORMAT = "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress"
 # A transient NameID is a fresh opaque value per sign-in (SAML core 8.3.8): never the subject.
 TRANSIENT_FORMAT = "urn:oasis:names:tc:SAML:2.0:nameid-format:transient"
@@ -258,8 +259,12 @@ def complete(request, flow):
     root = _parse(raw)
     status = root.find("samlp:Status/samlp:StatusCode", NS)
     if status is None or status.get("Value") != SUCCESS:
-        message = root.findtext("samlp:Status/samlp:StatusMessage", default="", namespaces=NS)
-        raise OidcError("denied", (message or (status.get("Value") if status is not None else "no status"))[:200])
+        # The response is not yet verified, and the refusal is written to the audit trail: only a status code of the
+        # standard's own form is kept, never the free-text message.
+        value = str(status.get("Value") or "") if status is not None else ""
+        code = value[len(STATUS_PREFIX):] if value.startswith(STATUS_PREFIX) else ""
+        raise OidcError("denied", f"the identity provider answered {code}" if code.isalpha() and len(code) <= 40
+                        else "the identity provider refused the sign-in")
 
     assertion = _signed_assertion(root, cfg)
     now = _now()

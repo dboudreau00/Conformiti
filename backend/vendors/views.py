@@ -135,7 +135,7 @@ class VendorViewSet(viewsets.ModelViewSet):
         if len(rows) > 2000:
             raise ValidationError({"detail": "Too many rows in one save."})
         refs = dict(Control.objects.values_list("pk", "control_id"))
-        clean, clear = [], []
+        clean, clear, named = [], [], set()
         for i, row in enumerate(rows):
             try:
                 raw = row.get("control")
@@ -149,6 +149,10 @@ class VendorViewSet(viewsets.ModelViewSet):
                 raise ValidationError({"detail": f"Row {i + 1}: that control was not found."})
             # Named by its own reference ("CC6.1"), which is what the person sees in the matrix.
             where = f"Control {refs[control_id]}"
+            # One line a control: of two, the second would overwrite the first and the reply would count both as saved.
+            if control_id in named:
+                raise ValidationError({"detail": f"{where} is in the list twice. Keep one line for it."})
+            named.add(control_id)
             resp = row.get("responsibility")
             if resp in (None, ""):
                 if str(row.get("provider_statement") or "").strip() or str(row.get("customer_statement") or "").strip():
@@ -220,7 +224,10 @@ class VendorViewSet(viewsets.ModelViewSet):
         if request.query_params.get("layout") == "vendor" and vendor.matrix_layout:
             response["Content-Disposition"] = (
                 'attachment; filename="responsibility-matrix-' + slug + '-their-layout.csv"')
-            rows = [r for r in data["rows"] if r["responsibility"]]
+            # Their layout was read from a matrix for one framework: export that framework's statements under its
+            # headings, not every framework's, which would mix references such as "6.1" from two standards.
+            theirs = (vendor.matrix_layout or {}).get("framework") or ""
+            rows = [r for r in data["rows"] if r["responsibility"] and (not theirs or r["framework"] == theirs)]
             header, lines = matrix_lib.render_layout(vendor.matrix_layout, rows)
             writer.writerow(csv_safe(header))
             for line in lines:
