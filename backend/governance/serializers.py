@@ -3,6 +3,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import APIException
 
 from accounts.tenancy import CurrentWorkspaceDefault
+from config.saving import save_changed
 from documents.serializers import PersonNameField
 
 from .models import (
@@ -95,6 +96,10 @@ class MeetingMinuteSerializer(serializers.ModelSerializer):
     def get_download_url(self, obj):
         return f"/meeting-minutes/{obj.pk}/download/" if obj.file else None
 
+    def update(self, instance, validated_data):
+        # An edit of the notes must not lift a quarantine the scanner recorded meanwhile (documents.monitor).
+        return save_changed(instance, validated_data)
+
     class Meta:
         model = MeetingMinute
         fields = [
@@ -136,6 +141,10 @@ class MeetingSeriesSerializer(serializers.ModelSerializer):
             return "complete"
         return "on_track" if held >= self.get_expected_to_date(obj) else "behind"
 
+    def update(self, instance, validated_data):
+        # Only what this request changes (config.saving): not a cadence, owner or active flag set meanwhile.
+        return save_changed(instance, validated_data)
+
 
 class GroupMemberSerializer(serializers.ModelSerializer):
     user_name = serializers.CharField(source="user.get_full_name", read_only=True, default="")
@@ -144,6 +153,10 @@ class GroupMemberSerializer(serializers.ModelSerializer):
     class Meta:
         model = GroupMember
         fields = ["id", "group", "user", "user_name", "username", "department", "note", "added_at"]
+
+    def update(self, instance, validated_data):
+        # Only what this request changes (config.saving): not a department set meanwhile.
+        return save_changed(instance, validated_data)
 
 
 class ChampionGroupSerializer(serializers.ModelSerializer):
@@ -154,6 +167,10 @@ class ChampionGroupSerializer(serializers.ModelSerializer):
     class Meta:
         model = ChampionGroup
         fields = ["id", "name", "purpose", "owner", "owner_name", "member_count", "created_at", "workspace"]
+
+    def update(self, instance, validated_data):
+        # Only what this request changes (config.saving): not an owner set meanwhile.
+        return save_changed(instance, validated_data)
 
 
 from .models import Risk, RiskNote  # noqa: E402
@@ -221,9 +238,15 @@ class RiskSerializer(serializers.ModelSerializer):
         return annotated if annotated is not None else obj.notes.count()
 
     def update(self, instance, validated_data):
-        new_status = validated_data.get("status", instance.status)
-        if new_status == Risk.Status.CLOSED and instance.status != Risk.Status.CLOSED:
-            validated_data["closed_at"] = timezone.now()
-        elif new_status != Risk.Status.CLOSED and instance.status == Risk.Status.CLOSED:
-            validated_data["closed_at"] = None
-        return super().update(instance, validated_data)
+        # The status and closed_at go together: whenever this request writes a status (one other than the status it
+        # read), it writes the closed_at that goes with it, so an edit that crossed a close or a reopen made meanwhile
+        # cannot leave an open risk with a close date or a closed one without. A status sent as it was read is no
+        # change and touches neither (save_changed).
+        keep = ()
+        if "status" in validated_data and validated_data["status"] != instance.status:
+            validated_data["closed_at"] = timezone.now() if validated_data["status"] == Risk.Status.CLOSED else None
+            # Written even when it equals what was read: a close made meanwhile set it.
+            keep = ("closed_at",)
+        # The fields this request changes: the owner and a manager edit different ones, and neither writes back the
+        # other's.
+        return save_changed(instance, validated_data, keep=keep)

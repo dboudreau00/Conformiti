@@ -134,6 +134,7 @@ class Command(BaseCommand):
 
     def _handle(self, opts, workspace):
         from analytics.snapshots import record_today
+        from audit.events import write_entry
         from audit.models import AuditLog
         from calendar_app.models import CalendarEvent
         from compliance.models import Control
@@ -192,9 +193,15 @@ class Command(BaseCommand):
         # The seeder sets no creator on events, so before it kept records only the title and a missing creator told
         # them apart.
         events = sample(CalendarEvent, "events", DEMO_EVENTS, "title")
-        # Only while a demo account made it: a real review started in the same quarter must survive.
-        in_scope = AccessReview.objects.all() if retiring else AccessReview.objects.none()
-        reviews = in_scope.filter(name__regex=ACCESS_REVIEW_PATTERN, created_by__in=demo_pks)
+        # Only the one the seeder recorded or a demo account made. Never one for want of a maker: a real review started
+        # in the same quarter has the same name, and its maker's account may have been deleted too.
+        in_scope = (AccessReview.objects.filter(name__regex=ACCESS_REVIEW_PATTERN) if retiring
+                    else AccessReview.objects.none())
+        reviews = in_scope.filter(Q(pk__in=recorded.get("reviews", ())) | Q(created_by__in=demo_pks))
+        # Named like the demo's, with no maker left and no record to say whose they are: kept, and counted before any
+        # delete. A demo seeded before the seeder recorded its review leaves its own here once its accounts are gone.
+        unclaimed_reviews = (in_scope.filter(created_by__isnull=True).exclude(pk__in=reviews.values("pk")).count()
+                             if seeded_here else 0)
         in_scope = EvidencePackage.objects.all() if retiring else EvidencePackage.objects.none()
         made_by_the_demo = Q(created_by__in=demo_pks)
         if seeded_here:
@@ -287,6 +294,8 @@ class Command(BaseCommand):
                 Control.objects.filter(pk__in=reset).update(status=Control.Status.NOT_STARTED)
             demo_owned.update(owner=None)
 
+            from accounts.session_views import end_all_sessions
+
             for user in demo_users:
                 if delete:
                     user.delete()
@@ -294,6 +303,9 @@ class Command(BaseCommand):
                     user.is_active = False
                     user.set_unusable_password()
                     user.save(update_fields=["is_active", "password"])
+                    # Its sessions end too, as at any other password reset: kept, they would work again the moment
+                    # ``bootstrap_demo --force`` switched the account back on.
+                    end_all_sessions(user)
             # Today's point counted the data that just went; the dashboard trend ends on it. Where nothing of the demo
             # was found, or it was retired already, nothing went and the trend is left as it is.
             if recompute:
@@ -301,7 +313,7 @@ class Command(BaseCommand):
             # The record bootstrap_demo checks before seeding. ip_address stays empty, so the seeded-row match above
             # can never delete it on a later run.
             if retiring:
-                AuditLog.objects.create(
+                write_entry(
                     user=None, action=RETIRED_ACTION, object_type=RETIRED_OBJECT_TYPE,
                     detail="Demo dataset retired with remove_demo_data; it is not seeded here again.",
                 )
@@ -318,6 +330,9 @@ class Command(BaseCommand):
         if unclaimed:
             self.stdout.write(f"Evidence packages named \"{DEMO_PACKAGE_NAME}\" {would}kept, as nothing shows the demo "
                               f"made them: {unclaimed}")
+        if unclaimed_reviews:
+            self.stdout.write(f"Access reviews named like the demo's {would}kept, as nothing shows the demo made them: "
+                              f"{unclaimed_reviews}")
         if program_state == PROGRAMME_READ:
             self.stdout.write(f"Seeded control statuses {would}reset to Not started: {len(reset)}")
         elif program_state == PROGRAMME_UNREADABLE:

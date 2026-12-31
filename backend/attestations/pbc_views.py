@@ -50,6 +50,16 @@ def _require_list_open(package):
         raise ValidationError({"detail": "This package is withdrawn; its request list is closed."})
 
 
+def _hold_package(package):
+    """Hold a sealed package against its withdrawal for the rest of the transaction, before any request row: a
+    withdrawal waits for the write, or the write waits for it and then reads the package withdrawn and the auditor's
+    grant revoked. Returns the package as it stands. NO KEY: rows that point at the package need not wait. A draft is
+    not held, so request-list work does not queue behind a seal that is hashing files; a draft cannot be withdrawn."""
+    if package.status == EvidencePackage.Status.DRAFT:
+        return package
+    return EvidencePackage.objects.select_for_update(no_key=True).get(pk=package.pk)
+
+
 class PbcRequestFilter(IdFilterSet):
     """``assignee`` as a number, not a ModelChoiceFilter, which answers 400 for an id that is nobody and 200 for one
     that is somebody: an auditor may GET this collection and would learn who exists."""
@@ -88,10 +98,11 @@ class PbcRequestViewSet(viewsets.ModelViewSet):
 
     def _locked(self):
         """The request re-read under a row lock (``get_object`` has applied permissions), so the status check and
-        the save are one step: an accept racing a withdraw, or two accepts, cannot both pass."""
+        the save are one step: an accept racing a withdraw, or two accepts, cannot both pass. A sealed package is held
+        first (``_hold_package``), so the package and the grant read with the row are the ones a withdrawal left."""
         req = self.get_object()
-        # The request row only: a plain FOR UPDATE would lock the joined package row, queueing every action behind a
-        # seal that is hashing files and inviting a deadlock with a control removed from a draft.
+        _hold_package(req.package)
+        # The request row only (``of``): the package is held above when it needs to be, and NO KEY at that.
         return (PbcRequest.objects.select_for_update(of=("self",))
                 .select_related("package").get(pk=req.pk))
 
@@ -111,9 +122,17 @@ class PbcRequestViewSet(viewsets.ModelViewSet):
             raise ValidationError({"package_control": "Pick a control in this package."})
         assignee = data.get("assignee")
         for attempt in range(3):
-            ordinal = (package.pbc_requests.order_by("-ordinal").values_list("ordinal", flat=True).first() or 0) + 1
             try:
                 with transaction.atomic():
+                    # The checks above again, under the hold a withdrawal waits for or makes this wait for.
+                    package = _hold_package(package)
+                    _require_list_open(package)
+                    side = _side(user, package)
+                    if side is None:
+                        raise PermissionDenied("Only framework managers, or an auditor with live access to this audit "
+                                               "package, can add a request. Ask an administrator.")
+                    ordinal = (package.pbc_requests.order_by("-ordinal").values_list("ordinal", flat=True).first()
+                               or 0) + 1
                     req = serializer.save(
                         ordinal=ordinal, reference=f"PBC-{ordinal:02d}",
                         control_ref=row.control_ref if row else "",
@@ -330,13 +349,28 @@ class PbcItemViewSet(viewsets.ModelViewSet):
         # You cannot hand over what you cannot see: the same rule as pinning.
         if document.folder_id not in accessible_folder_ids(user):
             raise PermissionDenied("You can only attach documents from folders you can already see.")
-        if req.items.filter(document=document).exists():
-            raise ValidationError({"document": "Already attached to this request."})
+        # Hashed before the lock, so the line is not held while a large file is read.
         sha, size = digest_and_size(document.file)
-        item = serializer.save(
-            document_name=document.name[:255], version=document.version, size_bytes=size,
-            content_sha256=sha or "", attached_by=user, attached_by_name=_name(user),
-        )
+        with transaction.atomic():
+            # Decided under the request's row lock (the one accept, return, withdraw and a detach take), and a sealed
+            # package's hold before it: an accept or a withdrawal that committed since the checks above must not gain
+            # an attachment, and of two attaches of one document the second finds the first instead of failing on the
+            # unique pair.
+            _hold_package(req.package)
+            req = (PbcRequest.objects.select_for_update(of=("self",))
+                   .select_related("package").get(pk=req.pk))
+            if not self._may_answer(user, req):
+                raise PermissionDenied("Only framework managers, or the person this request is assigned to, "
+                                       "can attach documents to it.")
+            _require_list_open(req.package)
+            if req.status in (PbcRequest.Status.ACCEPTED, PbcRequest.Status.WITHDRAWN):
+                raise ValidationError({"detail": f"This request is {req.get_status_display().lower()}."})
+            if req.items.filter(document=document).exists():
+                raise ValidationError({"document": "Already attached to this request."})
+            item = serializer.save(
+                request=req, document_name=document.name[:255], version=document.version, size_bytes=size,
+                content_sha256=sha or "", attached_by=user, attached_by_name=_name(user),
+            )
         record_package_event(self.request, req.package, "update",
                              f"{req.reference}: attached '{item.document_name}' v{item.version}")
 
@@ -344,6 +378,7 @@ class PbcItemViewSet(viewsets.ModelViewSet):
         # One step under the request's row lock (the one accept, return and withdraw take): an accept landing between
         # the check and the reopening must not be overwritten with "open", nor an accepted request lose its attachment.
         with transaction.atomic():
+            _hold_package(instance.request.package)
             req = (PbcRequest.objects.select_for_update(of=("self",))
                    .select_related("package").get(pk=instance.request_id))
             if not self._may_answer(self.request.user, req):

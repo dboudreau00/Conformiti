@@ -95,7 +95,7 @@ def _request(config, path, params=None):
 def verify(config):
     """Confirm the credentials work and return the message to show the user."""
     me = _request(config, "/rest/api/3/myself")
-    name = me.get("displayName") or me.get("emailAddress") or "unknown account"
+    name = _text(me.get("displayName")) or _text(me.get("emailAddress")) or "unknown account"
     return f"Connected to Jira as {name}."
 
 
@@ -117,15 +117,28 @@ def board_issues(config, board_id, max_results=50):
             continue
         f = issue.get("fields")
         f = f if isinstance(f, dict) else {}
-        key = issue.get("key", "")
+        key = _text(issue.get("key"))
         rows.append({
             "key": key,
             "url": f"{base}/browse/{urllib.parse.quote(key)}" if key else "",
-            "summary": f.get("summary", ""),
-            "type": (f.get("issuetype") or {}).get("name", ""),
-            "status": (f.get("status") or {}).get("name", ""),
-            "assignee": (f.get("assignee") or {}).get("displayName") or None,
-            "priority": (f.get("priority") or {}).get("name", ""),
-            "updated": f.get("updated", ""),
+            "summary": _text(f.get("summary")),
+            "type": _text(_field(f, "issuetype", "name")),
+            "status": _text(_field(f, "status", "name")),
+            "assignee": _text(_field(f, "assignee", "displayName")) or None,
+            "priority": _text(_field(f, "priority", "name")),
+            "updated": _text(f.get("updated")),
         })
-    return {"total": data.get("total", len(rows)), "issues": rows}
+    total = data.get("total")
+    return {"total": total if isinstance(total, int) and not isinstance(total, bool) else len(rows), "issues": rows}
+
+
+def _field(fields, name, attribute):
+    """``fields[name][attribute]``, or None where Jira sent something other than an object."""
+    value = fields.get(name)
+    return value.get(attribute) if isinstance(value, dict) else None
+
+
+def _text(value):
+    """A value Jira sent where text belongs, or "": the answer is another server's, and a number, a list or an object in
+    its place would fail building the link or showing the row."""
+    return value if isinstance(value, str) else ""

@@ -95,8 +95,19 @@ function Field({ id, label, children, className }) {
   );
 }
 
+/** The form's own fields as the API takes them. An empty website is sent as empty, so a bad address can be cleared. */
+function vendorBody(v) {
+  const body = Object.fromEntries(Object.keys(EMPTY_VENDOR).map((k) => [k, v[k] ?? ""]));
+  body.website = String(body.website).trim();
+  body.owner = v.owner ? Number(v.owner) : null;
+  return body;
+}
+
+/** With `initial` (an edit), `onSubmit` gets only the fields changed here: the rest of the vendor read when the form
+ * opened (the last review among them) may have changed since, and sending it back would undo that. */
 function VendorForm({ initial, users, busy, onSubmit, onCancel, submitLabel = "Save", autoFocus = false }) {
   const [v, setV] = useState(() => ({ ...EMPTY_VENDOR, ...initial, owner: initial?.owner ?? "" }));
+  const [start] = useState(() => vendorBody(v));
   const set = (k) => (e) => setV((cur) => ({ ...cur, [k]: e.target.value }));
   const id = (k) => `vendor-${k}`;
   return (
@@ -104,8 +115,8 @@ function VendorForm({ initial, users, busy, onSubmit, onCancel, submitLabel = "S
       className="grid gap-3 sm:grid-cols-2"
       onSubmit={(e) => {
         e.preventDefault();
-        // An empty website is sent as empty, so a bad address can be cleared.
-        onSubmit({ ...v, website: (v.website || "").trim(), owner: v.owner ? Number(v.owner) : null });
+        const body = vendorBody(v);
+        onSubmit(initial ? Object.fromEntries(Object.entries(body).filter(([k, x]) => x !== start[k])) : body);
       }}
     >
       <Field id={id("name")} label="Vendor name" className="sm:col-span-2">
@@ -216,7 +227,7 @@ function OverviewTab({ vendor, users, canManage, busy, onSave, onReviewed }) {
         </div>
         {editing ? (
           <VendorForm initial={vendor} users={users} busy={busy} submitLabel="Save changes"
-                      onSubmit={async (body) => { if (await onSave(body)) setEditing(false); }}
+                      onSubmit={async (body) => { if (!Object.keys(body).length || await onSave(body)) setEditing(false); }}
                       onCancel={() => setEditing(false)} />
         ) : (
           <dl className="grid gap-x-6 gap-y-3 text-[13px] sm:grid-cols-2">
@@ -284,7 +295,7 @@ function AwaitingReviewRow({ r, position, total, questions, canManage, busy, onO
   // an outcome cannot be changed here once recorded.
   const about = `${name}, filed ${fmtInstant(r.created_at)}, ${position} of ${total}`;
   return (
-    <li data-awaiting className="flex flex-wrap items-start justify-between gap-3 px-5 py-3">
+    <li data-row className="flex flex-wrap items-start justify-between gap-3 px-5 py-3">
       <div className="min-w-0">
         <p className="text-[13px] font-medium text-ink">{name}</p>
         <Label className="mt-0.5 block whitespace-normal">
@@ -334,28 +345,38 @@ function AssessmentsTab({ vendor, docs, canManage, busy, onFile, onRemove, onOpe
   // outcome, holds the vendor's posture at "awaiting review" until somebody records one here.
   const waiting = (vendor.assessments || []).filter(awaitsReview)
     .sort((x, y) => (x.created_at < y.created_at ? 1 : -1));
-  // A recorded outcome takes its row away, and the focus with it: it goes to the row that takes its place (or the one
-  // above, after the last), and to the panel's heading once none is left, which stays up until the tab is left.
+  // A recorded outcome or a removal takes its row away, and the focus with it: it goes to the row that takes its place
+  // (or the one above, after the last), and to the panel's heading once none is left. The questionnaires panel stays
+  // up until the tab is left, so its heading is there to take the focus.
   const [reviewedHere, setReviewedHere] = useState(0);
+  // Bumped when a report leaves, to draw again and move the focus: a count of its own, so it never puts up the
+  // questionnaires panel on a vendor that has none.
+  const [, setReportsLeft] = useState(0);
   const waitingBox = useRef(null);
+  const reportsBox = useRef(null);
+  // { box, at }: the list a row left and where it was.
   const focusAt = useRef(null);
   useEffect(() => {
-    if (focusAt.current === null || busy || !waitingBox.current) return;
-    const rows = waitingBox.current.querySelectorAll("li[data-awaiting]");
-    const row = rows[Math.min(focusAt.current, rows.length - 1)];
+    const next = focusAt.current;
+    if (next === null || busy || !next.box.current) return;
+    const rows = next.box.current.querySelectorAll("li[data-row]");
+    const row = rows[Math.min(next.at, rows.length - 1)];
     focusAt.current = null;
-    const heading = waitingBox.current.querySelector("h2");
+    const heading = next.box.current.querySelector("h2");
     const target = row ? row.querySelector("button:not([disabled])") : heading;
     if (target === heading) heading?.setAttribute("tabindex", "-1");
     target?.focus();
   });
-  const pick = async (r, result, label) => {
-    const at = waiting.findIndex((x) => x.id === r.id);
-    if (await onOutcome(r, result, label)) {
-      focusAt.current = at;
-      setReviewedHere((n) => n + 1);
-    }
+  const left = (box, list, r) => {
+    focusAt.current = { box, at: list.findIndex((x) => x.id === r.id) };
+    (box === waitingBox ? setReviewedHere : setReportsLeft)((n) => n + 1);
   };
+  const pick = async (r, result, label) => {
+    const before = waiting;
+    if (await onOutcome(r, result, label)) left(waitingBox, before, r);
+  };
+  // The confirmation dialog would hand the focus back to the Remove button, which left with its row.
+  const remove = (box, list) => (r) => onRemove(r, () => left(box, list, r));
 
   return (
     <div className="space-y-4">
@@ -369,7 +390,7 @@ function AssessmentsTab({ vendor, docs, canManage, busy, onFile, onRemove, onOpe
                 {waiting.map((r, i) => (
                   <AwaitingReviewRow key={r.id} r={r} position={i + 1} total={waiting.length}
                                      questions={vendor.questionnaire || []} canManage={canManage}
-                                     busy={busy} onOutcome={pick} onRemove={onRemove} />
+                                     busy={busy} onOutcome={pick} onRemove={remove(waitingBox, waiting)} />
                 ))}
               </ul>
             ) : (
@@ -378,7 +399,7 @@ function AssessmentsTab({ vendor, docs, canManage, busy, onFile, onRemove, onOpe
           </Panel>
         </div>
       ) : null}
-      <Panel className="overflow-hidden">
+      <Panel ref={reportsBox} className="overflow-hidden">
         <PanelHeader title="Assurance reports" meta={`${rows.length} on file`}>
           {canManage ? (
             <Button size="sm" variant={adding ? "secondary" : "primary"} aria-expanded={adding} onClick={() => setAdding((x) => !x)}
@@ -455,7 +476,7 @@ function AssessmentsTab({ vendor, docs, canManage, busy, onFile, onRemove, onOpe
         ) : (
           <ul className="divide-y divide-line">
             {rows.map((r) => (
-              <li key={r.id} className="flex flex-wrap items-start justify-between gap-3 px-5 py-3">
+              <li key={r.id} data-row className="flex flex-wrap items-start justify-between gap-3 px-5 py-3">
                 <div className="min-w-0">
                   <p className="text-[13px] font-medium text-ink">
                     {KIND_LABEL[r.kind] || r.kind_display}{r.title ? `, ${r.title}` : ""}
@@ -480,7 +501,7 @@ function AssessmentsTab({ vendor, docs, canManage, busy, onFile, onRemove, onOpe
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => onRemove(r)}
+                      onClick={() => remove(reportsBox, rows)(r)}
                       disabled={busy}
                       aria-label={`Remove ${KIND_LABEL[r.kind] || r.kind}`}
                     >
@@ -1441,12 +1462,16 @@ export default function Vendors({ me }) {
   // selection back nor put the previous selection's rows under the one now on screen.
   const selectedNow = useRef(selectedId);
   selectedNow.current = selectedId;
-  async function loadVendors(keep = selectedNow.current) {
+  // `asked` names a vendor to show (one just made); otherwise the one selected once the list is back, which a click made
+  // while the list was on its way has changed. Resolves to the id it leaves selected.
+  async function loadVendors(asked) {
     const rows = await fetchAll("/vendors/");
+    const keep = asked ?? selectedNow.current;
     setVendors(rows);
     setVendorsErr(false);
-    const next = rows.find((v) => v.id === keep) || (keep ? null : rows[0]) || rows[0] || null;
+    const next = rows.find((v) => v.id === keep) || rows[0] || null;
     setSelectedId(next ? next.id : null);
+    return next ? next.id : null;
   }
   // A failed load must not read as an empty register: vendorsErr holds the zeros back until a load succeeds.
   function loadRegister() {
@@ -1521,7 +1546,12 @@ export default function Vendors({ me }) {
       setBusy(false);
     }
   }
-  const refresh = async () => { await loadVendors(); if (selectedId) await loadDetail(selectedId); };
+  // The vendor selected once the write is done: `selectedId` here is the one this render saw, and a person who moved
+  // to another vendor while it ran would get the previous vendor's detail drawn back under the new selection.
+  const refresh = async () => {
+    const id = await loadVendors();
+    if (id) await loadDetail(id);
+  };
   // The one way a questionnaire awaiting review is given an outcome, from either tab; the API records who reviewed it.
   const recordOutcome = (r, result, label) =>
     act(async () => {
@@ -1770,21 +1800,23 @@ export default function Vendors({ me }) {
                       await refresh();
                     }, "Report added.", "Couldn't add the report.")
                   }
-                  onRemove={(r) =>
+                  onRemove={(r, removed) =>
                     ask({
                       title: `Remove this ${KIND_LABEL[r.kind] || r.kind}?`,
                       description: `It comes off ${detail.name}'s file, and any assurance date it carried stops counting.`,
                       confirmLabel: "Remove",
                       // act() swallows failures, so a refused DELETE is rethrown to keep the dialog open with the error;
-                      // a reload that fails after a successful DELETE is act's notice to report.
+                      // a reload that fails after a successful DELETE is act's notice to report. Only a reload that
+                      // took the row away moves the focus on.
                       onConfirm: async () => {
                         let refused = null;
                         const what = r.kind === "questionnaire" ? "questionnaire" : "report";
-                        await act(async () => {
+                        const gone = await act(async () => {
                           try { await api.delete(`/vendor-assessments/${r.id}/`); } catch (e) { refused = e; throw e; }
                           await refresh();
                         }, what === "questionnaire" ? "Questionnaire removed." : "Report removed.", `Couldn't remove the ${what}.`);
                         if (refused) throw new Error(errorText(refused, `Couldn't remove the ${what}.`));
+                        if (gone) removed?.();
                       },
                     })
                   }

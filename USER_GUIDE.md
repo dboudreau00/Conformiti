@@ -133,8 +133,10 @@ The page's own title opens the page, under the bar.
 - **Notifications** are computed for *you*: documents and risks you own that
   are due or overdue, tasks assigned to you, meeting cadences you own that are
   behind; managers get org-wide digests; administrators and auditors see open
-  access reviews. Opening the tray marks items read; × dismisses one, until the next time it
-  applies (next year's overdue review is a new notice).
+  access reviews. Opening the tray marks read what it shows; × dismisses one
+  notice until it next applies with a new date or state (next year's overdue
+  review is a new notice). A digest stays dismissed until something newer
+  joins it.
 
 ## 4. Pages
 
@@ -255,7 +257,9 @@ administrator.
 ### User audit *(administrators; auditors read-only)*
 **Create review** snapshots every account (role, last login, folder grants,
 capabilities). Record a decision and a note per row, **Export CSV**, then
-**Complete review**, which is refused while any row is pending. Completing
+**Complete review**, which is refused while any row is pending. It is also
+refused if a decision changed since the page was loaded; the rows then show
+the decisions on record, and you complete the review again. Completing
 deactivates every account marked Revoke and signs it out of its sessions. It
 skips your own account, superusers, accounts already inactive, accounts
 since deleted and the last active administrator, and lists each skipped row
@@ -290,12 +294,23 @@ The third-party register: tier, what they touch, the assurance on file with
 its expiry, the shared responsibility matrix, and the security questionnaire.
 **Send to the vendor** on the Questionnaire tab emails their contact a link
 (valid 14 days by default, up to 90); they answer in their browser without an
-account, and the result appears as *Returned by …* for you to mark
-satisfactory, exceptions noted or unsatisfactory. The link itself is the
+account, and the result appears as *Returned by …* for a framework manager to
+mark satisfactory, exceptions noted or unsatisfactory. The link itself is the
 credential: whoever holds it can answer until it is submitted, revoked or
 expires, so revoke it if it goes to the wrong person. Unless the installation
 runs with DEBUG on, sending needs `PUBLIC_URL` set, because the link is built
 from it.
+
+Answers nobody has reviewed are not assurance. Until an outcome is recorded, a
+questionnaire counts neither as current nor as expired, whatever its expiry
+date, and a vendor with nothing reviewed on file reads *Awaiting review* and is
+rated as one with no assurance. Every questionnaire waiting, including one
+filed by hand with no outcome, is listed on the Assurance tab under
+**Questionnaires awaiting review** with its answers and the three outcomes.
+Record one there, or remove a stale questionnaire.
+
+**Mark reviewed** on the vendor records today as *Last reviewed* and moves the
+next review date on by the vendor's cadence. Nothing else sets that date.
 
 ### Responsibility matrix
 Who is Responsible, Accountable, Consulted and Informed for each control,

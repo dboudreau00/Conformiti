@@ -58,7 +58,7 @@ def probe(force=False):
 
 
 def _record(subject, action, detail, user=None):
-    from audit.models import AuditLog
+    from audit.events import write_entry
 
     # An archived version is audited under its document, a template under its own route.
     if isinstance(subject, DocumentVersion):
@@ -71,8 +71,9 @@ def _record(subject, action, detail, user=None):
     else:
         object_type, object_id = "documents", subject.pk
     try:
-        # A rescan runs with no workspace active, so the row names the tenant.
-        AuditLog.objects.create(
+        # A rescan runs with no workspace active, so the row names the tenant. In a savepoint of its own (write_entry):
+        # a failed insert caught here must not leave a surrounding transaction unable to commit.
+        write_entry(
             user=user, action=action, object_type=object_type, object_id=str(object_id),
             detail=str(detail)[:255], workspace_id=subject.workspace_id,
         )

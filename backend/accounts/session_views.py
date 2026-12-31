@@ -139,11 +139,13 @@ def _blacklist_all(user):
         )
     except ImportError:  # pragma: no cover - the app is always installed here
         return 0
-    count = 0
-    for token in OutstandingToken.objects.filter(user=user):
-        _, created = BlacklistedToken.objects.get_or_create(token=token)
-        count += 1 if created else 0
-    return count
+    # Two queries, not a few per token: an account that renews its session hourly holds a week or two of them, and
+    # this runs at every sign-out. A token another request revokes between the two is left as it is (ignore_conflicts)
+    # but is still counted in the number returned.
+    pending = [BlacklistedToken(token_id=pk) for pk in
+               OutstandingToken.objects.filter(user=user, blacklistedtoken__isnull=True).values_list("pk", flat=True)]
+    BlacklistedToken.objects.bulk_create(pending, ignore_conflicts=True)
+    return len(pending)
 
 
 class AuthConfigView(APIView):

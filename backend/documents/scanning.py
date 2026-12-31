@@ -66,12 +66,14 @@ def scan_or_raise(uploaded, request=None):
 
 
 def _record(request, uploaded, signature):
+    from audit.events import write_entry
     from audit.middleware import _client_ip
-    from audit.models import AuditLog
 
     try:
         user = getattr(request, "user", None)
-        AuditLog.objects.create(
+        # In a savepoint of its own (write_entry): a failed insert caught here must not leave the upload's transaction
+        # unable to commit.
+        write_entry(
             user=user if (user is not None and user.is_authenticated) else None,
             action="delete", object_type="documents", object_id="0",
             detail=f"refused infected upload '{getattr(uploaded, 'name', '?')}': {signature}"[:255],

@@ -89,14 +89,16 @@ from config.csvsafe import csv_safe as _csv_safe  # noqa: E402
 
 def _snapshot_items(review):
     from django.contrib.auth import get_user_model
+    from django.db.models import Count
 
     User = get_user_model()
+    # Two grouped counts, not two queries an account: a review snapshots every account in the workspace at once.
+    by_user = dict(FolderPermission.objects.filter(user__isnull=False).values_list("user").annotate(n=Count("id")))
+    by_role = dict(FolderPermission.objects.filter(role__isnull=False).values_list("role").annotate(n=Count("id")))
     rows = []
     for u in User.objects.select_related("role").order_by("username"):
         caps = ", ".join(label for attr, label in CAP_FLAGS if getattr(u, attr))
-        grants = FolderPermission.objects.filter(user=u).count()
-        if u.role_id:
-            grants += FolderPermission.objects.filter(role_id=u.role_id).count()
+        grants = by_user.get(u.pk, 0) + (by_role.get(u.role_id, 0) if u.role_id else 0)
         rows.append(AccessReviewItem(
             review=review, user=u,
             username=u.username, full_name=u.get_full_name(), email=u.email,
@@ -113,7 +115,7 @@ def _apply_revocations(request, review):
     "reason"}]}``. The reviewer's own account, superusers, missing users and the last administrator are reported, never
     applied."""
     from accounts.session_views import _blacklist_all
-    from accounts.views import lock_administrators, other_active_administrator
+    from accounts.views import last_administrator_would_go, lock_administrators
     from audit.events import record_auth_event
 
     revoked, skipped = [], []
@@ -136,7 +138,8 @@ def _apply_revocations(request, review):
         if not user.is_active:
             skipped.append({"username": user.username, "reason": "already inactive"})
             continue
-        if user.role_id and user.role.can_manage_users and not other_active_administrator(user):
+        # The rule the user API and the Django admin share, judged after the lock taken above.
+        if last_administrator_would_go(user, active=False):
             skipped.append({"username": user.username, "reason": "this is the last active administrator"})
             continue
         user.is_active = False
@@ -180,15 +183,51 @@ class AccessReviewViewSet(viewsets.ModelViewSet):
                 raise ReviewIsCompleted()
             locked.delete()
 
+    @staticmethod
+    def _shown(request):
+        """``decisions``, the decision the screen showed for each row (``{item id: decision}``). Required: a review is
+        completed only as it was seen, so a request without it, or with a map of another shape, is a 400."""
+        shown = request.data.get("decisions")
+        refused = ValidationError({"decisions": "Send the decision shown for each row, by its id, so the review is "
+                                                "completed as you saw it."})
+        if not isinstance(shown, dict):
+            raise refused
+        out = {}
+        for key, decision in shown.items():
+            if not isinstance(decision, str) or decision not in AccessReviewItem.Decision.values:
+                raise refused
+            try:
+                out[int(key)] = decision
+            except (TypeError, ValueError):
+                raise refused
+        return out
+
     @action(detail=True, methods=["post"])
     def complete(self, request, pk=None):
         self.get_object()  # permission and workspace checks
+        shown = self._shown(request)
         # One transaction under a row lock: two completions must not both pass the status check and apply the
         # revocations twice, and a failure half way must not leave accounts revoked on a review that reads as open.
         with transaction.atomic():
             review = AccessReview.objects.select_for_update().get(pk=pk)
             if review.status == AccessReview.Status.COMPLETED:
                 return Response({"detail": "This review is already completed."}, status=status.HTTP_400_BAD_REQUEST)
+            # What is applied must be what the reviewer saw: a decision changed by someone else after the screen was
+            # drawn is refused, not revoked unseen. Decisions are written under this same lock (AccessReviewItemViewSet),
+            # so none can change between this check and the revocations.
+            current = dict(review.items.values_list("id", "decision"))
+            if set(shown) != set(current):
+                raise ValidationError({"decisions": "Send the decision shown for each row of this review."})
+            changed = sorted(item_id for item_id, decision in current.items() if shown[item_id] != decision)
+            if changed:
+                names = dict(review.items.filter(pk__in=changed).values_list("id", "username"))
+                return Response(
+                    {"detail": f"{count_of(len(changed), 'decision')} changed since this page was loaded. "
+                               "Reload, check them, then complete the review.",
+                     "code": "decisions_changed",
+                     "changed": [{"id": item_id, "username": names.get(item_id, ""), "decision": current[item_id]}
+                                 for item_id in changed]},
+                    status=status.HTTP_409_CONFLICT)
             pending = review.items.filter(decision=AccessReviewItem.Decision.PENDING).count()
             if pending:
                 return Response(
@@ -216,7 +255,7 @@ class AccessReviewViewSet(viewsets.ModelViewSet):
             "Last login", "Folder grants", "Capabilities",
             "Decision", "Notes", "Decided by", "Decided at",
         ])
-        for it in review.items.all():
+        for it in review.items.select_related("decided_by"):
             writer.writerow(_csv_safe([
                 it.username, it.full_name, it.email, it.job_title, it.role_name,
                 "yes" if it.is_active else "no",
@@ -276,6 +315,10 @@ class MeetingMinuteViewSet(viewsets.ModelViewSet):
         scan_or_raise(replaced, self.request)
         minute = serializer.save()
         if replaced:
+            # A new file is a new scan subject, scanner on or off: the old file's quarantine and verdict do not carry
+            # over, or the replacement would be refused for what the bytes it replaced held (as a document version).
+            minute.scan_status, minute.scan_signature, minute.quarantined_at = "unscanned", "", None
+            minute.save(update_fields=["scan_status", "scan_signature", "quarantined_at"])
             self._scanned(minute)
 
     @staticmethod

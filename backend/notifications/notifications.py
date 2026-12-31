@@ -159,6 +159,10 @@ def _vendor_items(user, today):
                 occurrence=max(lapsed).isoformat() if lapsed else "none",
             ))
     can_prompt = user.is_superuser or user.can_manage_frameworks
+    # What these notices ask for (a matrix, an outcome) is written by framework managers only: a vendor's owner without
+    # that is told who records it, not sent to a form that refuses them.
+    record = ("Review the answers and record the outcome" if can_prompt
+              else "Review the answers; a framework manager records the outcome")
     prompt_vendors = Vendor.objects.filter(status__in=("prospective", "active"))
     if not can_prompt:
         prompt_vendors = prompt_vendors.filter(owner=user)
@@ -175,7 +179,8 @@ def _vendor_items(user, today):
                 f"vendor-onboard:{v.id}", "vendor", severity,
                 f"New vendor: state responsibilities for {v.name}",
                 f"No shared responsibility matrix yet ({count_of(age, 'day')} since onboarding). "
-                "Record which controls they cover, or import their matrix.",
+                + ("Record which controls they cover, or import their matrix." if can_prompt
+                   else "A framework manager records which controls they cover, or imports their matrix."),
                 f"/vendors?vendor={v.id}&tab=matrix", timezone.localtime(v.created_at).date(),
                 # A tier raised to critical or high makes it a high notice, which a dismissal of the medium one does
                 # not hide.
@@ -213,7 +218,9 @@ def _vendor_items(user, today):
             "high" if vendor.tier in ("critical", "high") else "medium",
             f"Bridge letter needed from {vendor.name}",
             f"{report.get_kind_display()} lapsed on {report.expires_at.isoformat()} and nothing "
-            "newer is on file. Ask for a bridge letter and file it against the vendor.",
+            "newer is on file. "
+            + ("Ask for a bridge letter and file it against the vendor." if can_prompt
+               else "Ask for a bridge letter; a framework manager files it against the vendor."),
             f"/vendors?vendor={vendor.id}&tab=assessments", report.expires_at,
             occurrence=f"{report.id}:{report.expires_at.isoformat()}"
             + (f":{max(letters).isoformat()}" if letters else ""),
@@ -235,7 +242,7 @@ def _vendor_items(user, today):
             f"vendor-questionnaire:{inv.assessment_id}", "vendor", "medium",
             f"Questionnaire returned by {inv.vendor.name}",
             f"{inv.respondent_name or inv.sent_to} answered {count_of(answered, 'question')} on "
-            f"{timezone.localtime(inv.submitted_at).date().isoformat()}. Review the answers and record the outcome.",
+            f"{timezone.localtime(inv.submitted_at).date().isoformat()}. {record}.",
             f"/vendors?vendor={inv.vendor_id}&tab=assessments", timezone.localtime(inv.submitted_at).date(),
         ))
     # Answers filed here with no link behind them, and no result recorded: until someone reviews them they are not
@@ -251,8 +258,8 @@ def _vendor_items(user, today):
         items.append(_n(
             f"vendor-questionnaire-filed:{a.id}", "vendor", "medium",
             f"Questionnaire awaiting review: {a.vendor.name}",
-            f"Filed on {filed_on.isoformat()} with no result recorded. Review the answers and record the outcome; "
-            "until then they do not count as assurance.",
+            f"Filed on {filed_on.isoformat()} with no result recorded. {record}. "
+            "Until then they do not count as assurance.",
             f"/vendors?vendor={a.vendor_id}&tab=assessments", filed_on,
         ))
     for inv in lapsed:
@@ -260,7 +267,9 @@ def _vendor_items(user, today):
             f"vendor-questionnaire-lapsed:{inv.id}", "vendor", "low",
             f"Questionnaire unanswered by {inv.vendor.name}",
             f"The link sent to {inv.sent_to} expired on {timezone.localtime(inv.expires_at).date().isoformat()} "
-            f"{'after being opened' if inv.opened_at else 'without being opened'}. Send it again or chase them.",
+            f"{'after being opened' if inv.opened_at else 'without being opened'}. "
+            + ("Send it again or chase them." if can_prompt
+               else "Chase them, or ask a framework manager to send it again."),
             f"/vendors?vendor={inv.vendor_id}&tab=questionnaire", timezone.localtime(inv.expires_at).date(),
         ))
     return items
@@ -423,15 +432,15 @@ def _pbc_items(user, today):
     from django.utils import timezone
 
     from attestations import access as package_access
-    from attestations.models import EvidencePackage, PbcRequest
+    from attestations.actionable import actionable_q
+    from attestations.models import PbcRequest
     from django.db.models import Count, Max, Q
 
     items = []
     # Through the readable set, as the request list itself is: an auditor named on a line stops hearing about it when
-    # their grant is revoked or runs out.
+    # their grant is revoked or runs out. Work still owed only (attestations.actionable).
     mine = package_access.readable_pbc_requests(user).filter(
-        assignee=user, status__in=PbcRequest.ACTIONABLE,
-    ).exclude(package__status=EvidencePackage.Status.WITHDRAWN).select_related("package")
+        actionable_q(), assignee=user).select_related("package")
     for r in mine:
         if r.status == PbcRequest.Status.RETURNED:
             items.append(_n(
@@ -457,9 +466,7 @@ def _pbc_items(user, today):
                 "/packages", r.due_date, occurrence=r.due_date,
             ))
     if getattr(user, "can_manage_frameworks", False):
-        late = PbcRequest.objects.filter(
-            status__in=PbcRequest.ACTIONABLE, due_date__lt=today,
-        ).exclude(package__status=EvidencePackage.Status.WITHDRAWN).exclude(assignee=user).aggregate(
+        late = PbcRequest.objects.filter(actionable_q(), due_date__lt=today).exclude(assignee=user).aggregate(
             n=Count("id"), latest=Max("due_date"))
         org_overdue = late["n"]
         if org_overdue:
@@ -469,9 +476,8 @@ def _pbc_items(user, today):
                 "Assigned to other people, past their due date", "/packages", today, occurrence=_in_workspace(late["latest"]),
             ))
         # The newest request without an owner names the occurrence: requests raised since a dismissal bring it back.
-        orphans = PbcRequest.objects.filter(
-            status__in=PbcRequest.ACTIONABLE, assignee__isnull=True,
-        ).exclude(package__status=EvidencePackage.Status.WITHDRAWN).aggregate(n=Count("id"), newest=Max("id"))
+        orphans = PbcRequest.objects.filter(actionable_q(), assignee__isnull=True).aggregate(
+            n=Count("id"), newest=Max("id"))
         unassigned = orphans["n"]
         if unassigned:
             items.append(_n(

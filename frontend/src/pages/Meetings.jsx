@@ -109,8 +109,9 @@ export default function Meetings({ me }) {
   async function open(id, keep = false) {
     setActiveId(id);
     // The minutes form is remounted for another series, which empties the file input on screen: empty what it held too,
-    // or the file chosen for one series is attached to minutes saved under the next.
-    if (id !== activeId) {
+    // or the file chosen for one series is attached to minutes saved under the next. Asked of the series on screen now:
+    // after a save, `activeId` here is the one the save began under.
+    if (id !== activeNow.current) {
       setMf(EMPTY_MINUTE);
       setFile(null);
       if (fileRef.current) fileRef.current.value = "";
@@ -136,13 +137,16 @@ export default function Meetings({ me }) {
     }
   }
 
+  // `selectId` names a series to show (one just made); otherwise the one on screen once the list is back, which a click
+  // made while the list was on its way has changed. `keep` holds what is on screen when that series stays.
   async function loadSeries(selectId, keep = false) {
     setLoadErr(null);
     try {
       const list = await fetchAll("/meeting-series/");
+      const want = selectId ?? activeNow.current;
       setSeries(list);
-      const pick = (selectId != null && list.find((s) => s.id === selectId)) || list[0];
-      if (pick) open(pick.id, keep && pick.id === selectId);
+      const pick = (want != null && list.find((s) => s.id === want)) || list[0];
+      if (pick) open(pick.id, keep && pick.id === want);
       else {
         setActiveId(null);
         setMinutes([]);
@@ -239,8 +243,10 @@ export default function Meetings({ me }) {
     };
     try {
       const { data } = await api.patch(`/meeting-series/${active.id}/`, payload);
-      setEditingSeries(false);
-      await loadSeries(data.id, true);
+      // As after adding minutes: a slow save must neither pull the person back to the series it edited nor close the
+      // form they opened on another one since.
+      if (activeNow.current === data.id) setEditingSeries(false);
+      await loadSeries(undefined, true);
     } catch (ex) {
       setSeriesEditMsg({ kind: "err", text: errorText(ex, "Couldn't save the series. Try again.") });
     } finally {
@@ -267,8 +273,9 @@ export default function Meetings({ me }) {
       setFile(null);
       if (fileRef.current) fileRef.current.value = "";
       setMinuteMsg({ kind: "ok", text: `Minutes recorded for ${fmtDate(mf.date)}.` });
-      // The series on screen now: a slow upload must not pull the person back to the one it was saved under.
-      await loadSeries(activeNow.current, true);
+      // The series on screen once the list is back: a slow upload must not pull the person back to the one it was saved
+      // under.
+      await loadSeries(undefined, true);
     } catch (ex) {
       setMinuteMsg({ kind: "err", text: errorText(ex, "Couldn't add the minutes. Try again.") });
     } finally {

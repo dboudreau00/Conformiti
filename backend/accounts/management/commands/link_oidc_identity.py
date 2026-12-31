@@ -3,7 +3,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from accounts.models import OidcIdentity
 from accounts.oidc import config
-from audit.models import AuditLog
+from audit.events import write_entry
 from notifications.wording import count_of
 
 
@@ -25,9 +25,9 @@ class Command(BaseCommand):
             raise CommandError(f"No user named {opts['username']!r}.")
         if opts["unlink"]:
             n, _ = OidcIdentity.objects.filter(user=user).delete()
-            AuditLog.objects.create(user=None, action="delete", object_type="auth",
-                                    object_id=str(user.pk), workspace_id=user.workspace_id,
-                                    detail=f"sso identities unlinked from {user.get_username()} (CLI)")
+            write_entry(user=None, action="delete", object_type="auth",
+                        object_id=str(user.pk), workspace_id=user.workspace_id,
+                        detail=f"sso identities unlinked from {user.get_username()} (CLI)")
             self.stdout.write(self.style.SUCCESS(f"Removed {count_of(n, 'identity record')} from {user.get_username()}."))
             return
         subject = (opts["subject"] or "").strip()
@@ -63,9 +63,9 @@ class Command(BaseCommand):
                 extra.delete()
         else:
             identity, created = OidcIdentity.objects.create(issuer=issuer, subject=subject, **defaults), True
-        AuditLog.objects.create(user=None, action="create" if created else "update", object_type="auth",
-                                object_id=str(user.pk), workspace_id=user.workspace_id,
-                                detail=f"sso identity {'linked' if created else 'updated'} for "
-                                       f"{user.get_username()} at {issuer} (CLI)"[:255])
+        write_entry(user=None, action="create" if created else "update", object_type="auth",
+                    object_id=str(user.pk), workspace_id=user.workspace_id,
+                    detail=f"sso identity {'linked' if created else 'updated'} for "
+                           f"{user.get_username()} at {issuer} (CLI)"[:255])
         self.stdout.write(self.style.SUCCESS(
             f"{'Linked' if created else 'Updated'} {issuer} / {subject} -> {user.get_username()}."))

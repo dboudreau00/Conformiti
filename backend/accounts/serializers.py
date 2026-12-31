@@ -1,24 +1,18 @@
+import copy
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.crypto import get_random_string
 from rest_framework import serializers
 
+from config.saving import save_changed
 from notifications.wording import count_of
 
 from .models import Role
 from .tenancy import CurrentWorkspaceDefault
 
 User = get_user_model()
-
-
-def save_only(instance, validated_data):
-    """Set and save only the fields a request sets. A full save writes every other field back as this copy read it,
-    undoing a change another request made in between: a deactivation, a demotion, a password reset."""
-    for key, value in validated_data.items():
-        setattr(instance, key, value)
-    instance.save(update_fields=list(validated_data))
-    return instance
 
 
 class RoleSerializer(serializers.ModelSerializer):
@@ -61,7 +55,9 @@ class RoleSerializer(serializers.ModelSerializer):
         read_only_fields = ["is_system"]
 
     def update(self, instance, validated_data):
-        return save_only(instance, validated_data)
+        # Only what this request changes (config.saving): a full save writes every other field back as this copy read
+        # it, undoing a change another request made in between: a deactivation, a demotion, a password reset.
+        return save_changed(instance, validated_data)
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -168,16 +164,19 @@ class UserWriteSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         password = validated_data.pop("password", None)
-        for k, v in validated_data.items():
-            setattr(instance, k, v)
-        changed = list(validated_data)
+        keep = ()
         if password:
-            self._validate_password(password, instance)
+            # Judged against the account as this request leaves it: the similarity check reads the new names.
+            proposed = copy.copy(instance)
+            for k, v in validated_data.items():
+                setattr(proposed, k, v)
+            self._validate_password(password, proposed)
             instance.set_password(password)
-            changed.append("password")
-        # Only the fields this request sets: a full save writes every other field back as this copy read it, undoing
-        # a change another request made in between.
-        instance.save(update_fields=changed)
+            validated_data["password"] = instance.password
+            keep = ("password",)
+        # Only the fields this request changes: a full save writes every other field back as this copy read it,
+        # undoing a change another request made in between.
+        save_changed(instance, validated_data, keep=keep)
         if password:
             # An administrator setting a password is a recovery path for an account that may be in the wrong hands, so
             # it ends the account's sessions, as the person's own change and the MFA reset do.
@@ -204,7 +203,7 @@ class ProfileUpdateSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         # ``instance`` is the account as the request's sign-in read it, before any change made to it since.
-        return save_only(instance, validated_data)
+        return save_changed(instance, validated_data)
 
 
 class PasswordChangeSerializer(serializers.Serializer):

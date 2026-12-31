@@ -67,7 +67,8 @@ def pin_document(package_control, document, user, link=None, ordinal=0, **extra)
         covers_from=extra.get("covers_from"),
         covers_to=extra.get("covers_to"),
         is_population=bool(extra.get("is_population")),
-        evidence_note=str(extra.get("evidence_note", ""))[:255],
+        # ``or``: the pin route passes None for a note it was not sent, which str() would seal as the word "None".
+        evidence_note=str(extra.get("evidence_note") or "")[:255],
         linked_by_name=_full_name(getattr(link, "linked_by", None)),
         evidence_linked_at=getattr(link, "created_at", None),
         pinned_by=user, pinned_by_name=_full_name(user),

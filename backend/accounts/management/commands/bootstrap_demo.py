@@ -437,7 +437,16 @@ class Command(BaseCommand):
             if created or retired_account:
                 user.is_active = True
                 user.set_password(self.demo_password())
-                user.save()
+                # Only what this sets: a whole save would write back every other field as it was read above, undoing a
+                # change made to the account since (a role taken away, say).
+                user.save(update_fields=["is_active", "password"])
+                if retired_account:
+                    # A new password, so the sessions from before the retirement stay ended, as at any password reset.
+                    # An older release retired the demo without ending them, and an account switched off by hand
+                    # keeps its own.
+                    from accounts.session_views import end_all_sessions
+
+                    end_all_sessions(user)
                 self._password_shown = True
         self._accounts_made = made == len(DEMO_USERS)
         self.stdout.write(f"  Users: {User.objects.count()}")
@@ -752,6 +761,8 @@ class Command(BaseCommand):
         name = f"Q{(today.month - 1) // 3 + 1} {today.year} access review"
         admin = User.objects.filter(username="admin").first()
         review = AccessReview.objects.create(name=name, created_by=admin)
+        # Recorded, so remove_demo_data finds it after its maker's account is deleted: the name alone is any quarter's.
+        self._created("reviews", review)
         _snapshot_items(review)
 
         # One row stays undecided, so the progress meter reads 4/5 and the "1 decision left" prompt shows.
@@ -991,25 +1002,25 @@ class Command(BaseCommand):
         ip_address stays empty, so its seeded-row match never deletes it."""
         if not self._programme_record:
             return
-        from audit.models import AuditLog
+        from audit.events import write_entry
 
         mark, detail = self._programme_record
-        AuditLog.objects.create(user=None, action="update", object_type=PROGRAMME_OBJECT_TYPE,
-                                object_id=mark, detail=detail)
+        write_entry(user=None, action="update", object_type=PROGRAMME_OBJECT_TYPE,
+                    object_id=mark, detail=detail)
 
     def _record_seeded(self):
         """The rows this run created, left for remove_demo_data to delete by. A run that started the demo (none of it
         here, every demo account made now, or a revival) also leaves the mark that tells it from a demo seeded before
         these records existed: remove_demo_data goes by the mark, not by any record, so a refresh of an older demo
         that records only what it re-creates leaves that demo's own fallback in place."""
-        from audit.models import AuditLog
+        from audit.events import write_entry
 
         if self._fresh or self._revive or self._accounts_made:
-            AuditLog.objects.create(
+            write_entry(
                 user=None, action="create", object_type=SEEDED_OBJECT_TYPE, object_id=SEEDED_SEED_MARK,
                 detail="The demo dataset was seeded here; remove_demo_data deletes only the rows recorded after this.")
         for kind, pks in self._made.items():
-            AuditLog.objects.create(
+            write_entry(
                 user=None, action="create", object_type=SEEDED_OBJECT_TYPE, object_id=kind,
                 detail=f"Rows the demo seed created (remove_demo_data deletes these): {', '.join(map(str, pks))}")
 
@@ -1052,9 +1063,9 @@ class Command(BaseCommand):
     def _record_revival(self):
         """--force seeded a retired workspace: log it after the retirement so later boots refresh the demo; ip_address
         stays empty so remove_demo_data's seeded-row match never deletes this entry."""
-        from audit.models import AuditLog
+        from audit.events import write_entry
 
-        AuditLog.objects.create(
+        write_entry(
             user=None, action=REVIVED_ACTION, object_type=RETIRED_OBJECT_TYPE,
             detail="Demo dataset seeded again with bootstrap_demo --force; later boots refresh "
                    "it until remove_demo_data retires it again.",
@@ -1062,6 +1073,7 @@ class Command(BaseCommand):
 
     def _audit(self):
         """A short sample audit history so the viewer is not empty; only into an empty log, never among real entries."""
+        from audit.events import write_entry
         from audit.models import AuditLog
 
         if AuditLog.objects.exists():
@@ -1080,7 +1092,7 @@ class Command(BaseCommand):
             (by.get("admin"), "delete", "folder-permissions", "9", "revoked folder grant for val",     "10.0.0.4",  1),
         ]
         for user, action, otype, oid, detail, ip, days_ago in rows:
-            entry = AuditLog.objects.create(
+            entry = write_entry(
                 user=user, action=action, object_type=otype,
                 object_id=oid, detail=detail, ip_address=ip,
             )

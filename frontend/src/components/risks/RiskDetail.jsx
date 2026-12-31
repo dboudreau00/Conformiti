@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SendIcon, XIcon } from "lucide-react";
 import { cn } from "../../utils/cn.js";
 import { displayName, fmtDate } from "../../utils/format.js";
@@ -32,9 +32,26 @@ export function RiskDetail({
   const [planDraft, setPlanDraft] = useState(risk.mitigation_plan || "");
   const [jiraDraft, setJiraDraft] = useState(risk.jira_key || "");
   const [noteText, setNoteText] = useState("");
+  // No field is held for another field's save: the page sends the saves one at a time in the order asked, and a field
+  // disabled by another field's save between a press and its release swallowed the click, or the focus. The due date
+  // and the plan are held only while their own save runs, so a reply never lands on text typed after it was sent; the
+  // selects and the Jira key are never held, and a reply does not replace what was chosen or typed since.
+  const [planSaving, setPlanSaving] = useState(false);
+  const [dateSaving, setDateSaving] = useState(false);
+  // A choice made in a select is shown until its own save ends, as a reply to an earlier save still names the old one.
+  const [chosen, setChosen] = useState({});
+  // The Jira key as last read from the server and as last sent: a reply replaces the box only when nothing was typed
+  // into it since.
+  const jiraBase = useRef(risk.jira_key || "");
+  const jiraSent = useRef(null);
+  const jiraSaving = useRef(false);
 
   useEffect(() => setPlanDraft(risk.mitigation_plan || ""), [risk.id, risk.mitigation_plan]);
-  useEffect(() => setJiraDraft(risk.jira_key || ""), [risk.id, risk.jira_key]);
+  useEffect(() => {
+    const next = risk.jira_key || "";
+    setJiraDraft((typed) => (typed === jiraBase.current || typed.trim() === jiraSent.current ? next : typed));
+    jiraBase.current = next;
+  }, [risk.id, risk.jira_key]);
   useEffect(() => setNoteText(""), [risk.id]);
 
   const status = RISK_STATUS[risk.status] || { label: risk.status, tone: "muted" };
@@ -55,9 +72,47 @@ export function RiskDetail({
       ? [{ id: risk.owner, full_name: risk.owner_name }, ...users]
       : users;
 
-  function commitJira() {
+  async function savePlan() {
+    setPlanSaving(true);
+    try {
+      await onPatch({ mitigation_plan: planDraft });
+    } finally {
+      setPlanSaving(false);
+    }
+  }
+
+  async function commitJira() {
     const next = jiraDraft.trim();
-    if (next !== (risk.jira_key || "")) onPatch({ jira_key: next });
+    if (next === (risk.jira_key || "") || (jiraSaving.current && next === jiraSent.current)) return;
+    jiraSent.current = next;
+    jiraSaving.current = true;
+    try {
+      await onPatch({ jira_key: next });
+    } finally {
+      jiraSaving.current = false;
+    }
+  }
+
+  const valueOf = (field) => (field in chosen ? chosen[field] : risk[field]);
+  function choose(field, value) {
+    setChosen((c) => ({ ...c, [field]: value }));
+    Promise.resolve(onPatch({ [field]: value })).finally(() => {
+      setChosen((c) => {
+        if (c[field] !== value) return c;
+        const rest = { ...c };
+        delete rest[field];
+        return rest;
+      });
+    });
+  }
+
+  async function commitDate(day) {
+    setDateSaving(true);
+    try {
+      return await onPatch({ due_date: day });
+    } finally {
+      setDateSaving(false);
+    }
   }
 
   async function submitNote(e) {
@@ -108,9 +163,8 @@ export function RiskDetail({
             <select
               id={id("status")}
               className="input input-sm"
-              value={risk.status}
-              disabled={saving}
-              onChange={(e) => onPatch({ status: e.target.value })}
+              value={valueOf("status")}
+              onChange={(e) => choose("status", e.target.value)}
             >
               {STATUSES.map(([v, l]) => (
                 <option key={v} value={v}>{l}</option>
@@ -121,10 +175,10 @@ export function RiskDetail({
             <select
               id={id("treatment")}
               className="input input-sm"
-              value={risk.treatment}
-              disabled={saving || !canManage}
+              value={valueOf("treatment")}
+              disabled={!canManage}
               title={managerOnly}
-              onChange={(e) => onPatch({ treatment: e.target.value })}
+              onChange={(e) => choose("treatment", e.target.value)}
             >
               {TREATMENTS.map(([v, l]) => (
                 <option key={v} value={v}>{l}</option>
@@ -135,10 +189,10 @@ export function RiskDetail({
             <select
               id={id("likelihood")}
               className="input input-sm"
-              value={risk.likelihood}
-              disabled={saving || !canManage}
+              value={valueOf("likelihood")}
+              disabled={!canManage}
               title={managerOnly}
-              onChange={(e) => onPatch({ likelihood: Number(e.target.value) })}
+              onChange={(e) => choose("likelihood", Number(e.target.value))}
             >
               {SCALE.map((n) => (
                 <option key={n} value={n}>{n} · {LIKELIHOOD_WORDS[n - 1]}</option>
@@ -149,10 +203,10 @@ export function RiskDetail({
             <select
               id={id("impact")}
               className="input input-sm"
-              value={risk.impact}
-              disabled={saving || !canManage}
+              value={valueOf("impact")}
+              disabled={!canManage}
               title={managerOnly}
-              onChange={(e) => onPatch({ impact: Number(e.target.value) })}
+              onChange={(e) => choose("impact", Number(e.target.value))}
             >
               {SCALE.map((n) => (
                 <option key={n} value={n}>{n} · {IMPACT_WORDS[n - 1]}</option>
@@ -163,10 +217,10 @@ export function RiskDetail({
             <select
               id={id("owner")}
               className="input input-sm"
-              value={risk.owner ?? ""}
-              disabled={saving || !canManage}
+              value={valueOf("owner") ?? ""}
+              disabled={!canManage}
               title={managerOnly}
-              onChange={(e) => onPatch({ owner: e.target.value ? Number(e.target.value) : null })}
+              onChange={(e) => choose("owner", e.target.value ? Number(e.target.value) : null)}
             >
               <option value="">Unassigned</option>
               {ownerOptions.map((u) => (
@@ -180,8 +234,8 @@ export function RiskDetail({
               id={id("due")}
               className="input input-sm"
               value={risk.due_date}
-              disabled={saving}
-              onCommit={(day) => onPatch({ due_date: day })}
+              disabled={dateSaving}
+              onCommit={commitDate}
             />
           </Field>
           <Field id={id("jira")} label="Jira key">
@@ -191,7 +245,6 @@ export function RiskDetail({
               value={jiraDraft}
               placeholder="SEC-101"
               maxLength={40}
-              disabled={saving}
               onChange={(e) => setJiraDraft(e.target.value)}
               onBlur={commitJira}
               onKeyDown={(e) => {
@@ -257,11 +310,11 @@ export function RiskDetail({
           )}
           {canEdit && planDirty ? (
             <div className="flex gap-2">
-              <Button size="sm" variant="ghost" disabled={saving} onClick={() => setPlanDraft(risk.mitigation_plan || "")}>
+              <Button size="sm" variant="ghost" disabled={planSaving} onClick={() => setPlanDraft(risk.mitigation_plan || "")}>
                 Discard changes
               </Button>
-              <Button size="sm" variant="primary" disabled={saving} onClick={() => onPatch({ mitigation_plan: planDraft })}>
-                {saving ? "Saving…" : "Save changes"}
+              <Button size="sm" variant="primary" disabled={planSaving} onClick={savePlan}>
+                {planSaving ? "Saving…" : "Save changes"}
               </Button>
             </div>
           ) : null}
@@ -272,7 +325,7 @@ export function RiskDetail({
             className="input mt-1.5"
             rows={3}
             value={planDraft}
-            disabled={saving}
+            disabled={planSaving}
             placeholder="How will this risk be reduced, transferred or avoided?"
             onChange={(e) => setPlanDraft(e.target.value)}
           />

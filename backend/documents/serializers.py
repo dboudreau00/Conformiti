@@ -1,6 +1,9 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
+# Moved to config.saving, the one "save only what was set" helper; re-exported for the imports that come through here.
+from config.saving import Conflict, changes, save_changed  # noqa: F401
+
 from .models import (
     MAX_FOLDER_DEPTH,
     Document,
@@ -84,6 +87,17 @@ class FolderPermissionSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Choose a role or a person, not both.")
         return attrs
 
+    def update(self, instance, validated_data):
+        """Only what this request changes (config.saving): not a folder or level set meanwhile. Who the grant is to is
+        one choice, a role or a person, checked above against the copy that was read: when the request changes either,
+        both are written as it chose them, so a grant never ends up with a role and a person at once."""
+        keep = ()
+        if changes(instance, {k: validated_data[k] for k in ("role", "user") if k in validated_data}):
+            validated_data.setdefault("role", instance.role)
+            validated_data.setdefault("user", instance.user)
+            keep = ("role", "user")
+        return save_changed(instance, validated_data, keep=keep)
+
 
 class FolderSerializer(serializers.ModelSerializer):
     path = serializers.SerializerMethodField()
@@ -119,6 +133,11 @@ class FolderSerializer(serializers.ModelSerializer):
         except DjangoValidationError as exc:
             raise serializers.ValidationError(exc.messages)
         return value
+
+    def update(self, instance, validated_data):
+        # A rename must not write back the parent it read: a move committed meanwhile would be undone, and with a second
+        # move under this folder that closes a loop no cycle check saw.
+        return save_changed(instance, validated_data)
 
     def validate_parent(self, parent):
         # Moving a folder under itself or a descendant would corrupt the tree and hang every access check.
@@ -203,6 +222,11 @@ class DocumentSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("A document name is required.")
         return value
 
+    def update(self, instance, validated_data):
+        # An edit must not write back the file, version or scan verdict it read: a new version or a quarantine
+        # committed meanwhile would be undone, and the new file left with nothing pointing at it.
+        return save_changed(instance, validated_data)
+
     def get_satisfies(self, obj):
         """Controls linked to this document as evidence; the view must prefetch ``control_links`` to stay one query."""
         return [
@@ -231,3 +255,7 @@ class FormTemplateSerializer(serializers.ModelSerializer):
 
     def validate_file(self, value):
         return validate_upload(value)
+
+    def update(self, instance, validated_data):
+        # A rename must not lift a quarantine the scanner recorded meanwhile.
+        return save_changed(instance, validated_data)

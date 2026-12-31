@@ -3,11 +3,21 @@
 import logging
 
 from django.contrib.auth import get_user_model
+from django.db import transaction
 
 from .middleware import _client_ip
 from .models import AuditLog
 
 logger = logging.getLogger(__name__)
+
+
+def write_entry(**fields):
+    """Insert one audit row in a savepoint of its own. Every writer here swallows a failure so the trail never breaks
+    the request, and many run inside the caller's transaction: without the savepoint a failed insert would leave that
+    transaction aborted on PostgreSQL, which then rolls back the very change being recorded."""
+    with transaction.atomic():
+        return AuditLog.objects.create(**fields)
+
 
 LOGIN_OK = "login"
 LOGIN_FAILED = "login_failed"
@@ -30,7 +40,7 @@ def record_login_attempt(request, response):
         user = get_user_model().objects.filter(username=username).first()
         workspace_id = user.workspace_id if user else None
         if response.status_code == 200:
-            AuditLog.objects.create(
+            write_entry(
                 user=user, action=LOGIN_OK, object_type="auth",
                 object_id=str(user.pk) if user else "", detail=f"signed in: {username}",
                 ip_address=ip, workspace_id=workspace_id,
@@ -46,7 +56,7 @@ def record_login_attempt(request, response):
             reason = "throttled"
         else:
             reason = "invalid credentials"
-        AuditLog.objects.create(
+        write_entry(
             user=None, action=LOGIN_FAILED, object_type="auth", object_id="",
             workspace_id=workspace_id,
             detail=f"sign-in failed for {username or '<blank>'}: {reason}"[:255],
@@ -62,7 +72,7 @@ def record_admin_sign_in(request, username, reason=None):
         username = str(username or "")[:150]
         user = get_user_model().objects.filter(username=username).first() if username else None
         ok = reason is None
-        AuditLog.objects.create(
+        write_entry(
             user=user if ok else None, action=LOGIN_OK if ok else LOGIN_FAILED,
             object_type="auth", object_id=str(user.pk) if (ok and user) else "",
             detail=(f"signed in to the Django admin: {username}" if ok
@@ -76,7 +86,7 @@ def record_admin_sign_in(request, username, reason=None):
 
 def record_logout(request):
     try:
-        AuditLog.objects.create(
+        write_entry(
             user=request.user, action=LOGOUT, object_type="auth",
             object_id=str(request.user.pk), detail="signed out",
             ip_address=_client_ip(request),
@@ -90,7 +100,7 @@ def record_auth_event(request, user, action, detail):
     /api/auth/ is skipped by the middleware, so callers write these explicitly and never pass a value in ``detail``."""
     try:
         known = user is not None and getattr(user, "pk", None)
-        AuditLog.objects.create(
+        write_entry(
             user=user if known else None,
             action=str(action)[:20], object_type="auth",
             object_id=str(user.pk) if known else "",
@@ -109,7 +119,7 @@ def record_evidence_read(request, document, version=None):
     """Record a read of a stored document's bytes. A failed write is logged and never blocks the download."""
     try:
         label = f"v{version}" if version is not None else f"v{document.version}"
-        AuditLog.objects.create(
+        write_entry(
             user=request.user if request.user.is_authenticated else None,
             action=EVIDENCE_READ, object_type="documents",
             object_id=str(document.pk),
@@ -127,7 +137,7 @@ def record_package_event(request, package, action, detail):
     """Record an act on an evidence package. Callers write export and read events before the bytes leave;
     a failed write is logged, not raised, so an authorised auditor is never denied their evidence."""
     try:
-        AuditLog.objects.create(
+        write_entry(
             user=request.user if request.user.is_authenticated else None,
             action=action if action in PACKAGE_ACTIONS else "update",
             object_type="evidence-packages",

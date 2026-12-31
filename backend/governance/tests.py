@@ -10,6 +10,14 @@ from governance.risk_import import normalize, parse_upload
 from testutils import APITestBase, make_xlsx
 
 
+def complete(client, rid):
+    """Complete a review as an up-to-date screen does: with the decision it shows for each row (required since the
+    Phase B review)."""
+    rows = client.get(f"/api/access-review-items/?review={rid}").data
+    return client.post(f"/api/access-reviews/{rid}/complete/",
+                       {"decisions": {str(row["id"]): row["decision"] for row in rows}}, format="json")
+
+
 class AccessReviewTests(APITestBase):
     def test_lifecycle_and_permissions(self):
         self.viewer.first_name = "=1+1"
@@ -28,17 +36,17 @@ class AccessReviewTests(APITestBase):
         self.assertEqual(aud.post(f"/api/access-reviews/{rid}/complete/").status_code, 403)
         self.assertEqual(self.client_for(self.viewer).get("/api/access-reviews/").status_code, 403)
 
-        r = admin.post(f"/api/access-reviews/{rid}/complete/")
+        r = complete(admin, rid)
         self.assertEqual(r.status_code, 400)
         for it in items:
             r = admin.patch(f"/api/access-review-items/{it['id']}/", {"decision": "keep", "decision_notes": "ok"}, format="json")
             self.assertEqual(r.status_code, 200)
             self.assertEqual(r.data["decided_by"], self.admin.pk)
-        r = admin.post(f"/api/access-reviews/{rid}/complete/")
+        r = complete(admin, rid)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data["status"], "completed")
         self.assertEqual(admin.patch(f"/api/access-review-items/{items[0]['id']}/", {"decision": "revoke"}, format="json").status_code, 400)
-        self.assertEqual(admin.post(f"/api/access-reviews/{rid}/complete/").status_code, 400)
+        self.assertEqual(complete(admin, rid).status_code, 400)
 
         export = admin.get(f"/api/access-reviews/{rid}/export/")
         self.assertEqual(export["Content-Type"], "text/csv")
@@ -109,7 +117,7 @@ class RiskRegisterTests(APITestBase):
         items = admin.get(f"/api/access-review-items/?review={rid}").data
         for it in items:
             admin.patch(f"/api/access-review-items/{it['id']}/", {"decision": "keep"}, format="json")
-        self.assertEqual(admin.post(f"/api/access-reviews/{rid}/complete/").status_code, 200)
+        self.assertEqual(complete(admin, rid).status_code, 200)
         r = admin.patch(f"/api/access-review-items/{items[0]['id']}/", {"decision": "revoke"}, format="json")
         self.assertEqual(r.status_code, 400)
         self.assertEqual(AccessReviewItem.objects.get(pk=items[0]["id"]).decision, "keep")
@@ -121,7 +129,7 @@ class RiskRegisterTests(APITestBase):
         items = admin.get(f"/api/access-review-items/?review={rid}").data
         for it in items:
             admin.patch(f"/api/access-review-items/{it['id']}/", {"decision": "keep"}, format="json")
-        self.assertEqual(admin.post(f"/api/access-reviews/{rid}/complete/").status_code, 200)
+        self.assertEqual(complete(admin, rid).status_code, 200)
         answers = [
             admin.patch(f"/api/access-review-items/{items[0]['id']}/", {"decision": "revoke"}, format="json"),
             admin.patch(f"/api/access-reviews/{rid}/", {"name": "Edited"}, format="json"),
@@ -130,7 +138,7 @@ class RiskRegisterTests(APITestBase):
         for r in answers:
             self.assertEqual(r.status_code, 400)
             self.assertEqual(r.data, {"detail": "This review is completed and read-only."})
-        again = admin.post(f"/api/access-reviews/{rid}/complete/")
+        again = complete(admin, rid)
         self.assertEqual(again.data["detail"], "This review is already completed.")
 
     def test_open_decisions_are_counted_in_words(self):
@@ -139,7 +147,7 @@ class RiskRegisterTests(APITestBase):
         items = admin.get(f"/api/access-review-items/?review={rid}").data
         for it in items[1:]:
             admin.patch(f"/api/access-review-items/{it['id']}/", {"decision": "keep"}, format="json")
-        r = admin.post(f"/api/access-reviews/{rid}/complete/")
+        r = complete(admin, rid)
         self.assertEqual(r.status_code, 400)
         self.assertEqual(r.data["detail"], "1 row still needs a decision.")
 
@@ -148,7 +156,7 @@ class RiskRegisterTests(APITestBase):
         rid = admin.post("/api/access-reviews/", {"name": "R"}, format="json").data["id"]
         for it in admin.get(f"/api/access-review-items/?review={rid}").data:
             admin.patch(f"/api/access-review-items/{it['id']}/", {"decision": "keep"}, format="json")
-        self.assertEqual(admin.post(f"/api/access-reviews/{rid}/complete/").status_code, 200)
+        self.assertEqual(complete(admin, rid).status_code, 200)
         self.assertEqual(admin.patch(f"/api/access-reviews/{rid}/", {"name": "Edited"}, format="json").status_code, 400)
         self.assertEqual(admin.delete(f"/api/access-reviews/{rid}/").status_code, 400)
         review = AccessReview.objects.get(pk=rid)
@@ -174,7 +182,7 @@ class RiskRegisterTests(APITestBase):
 
         with mock.patch("audit.events.record_auth_event", side_effect=second_one_fails):
             with self.assertRaises(RuntimeError):
-                admin.post(f"/api/access-reviews/{rid}/complete/")
+                complete(admin, rid)
         self.assertTrue(User.objects.filter(pk__in=[self.viewer.pk, self.owner.pk], is_active=True).count() == 2)
         self.assertEqual(AccessReview.objects.get(pk=rid).status, "open")
 

@@ -215,6 +215,28 @@ def _call_detail(base, fields):
     return (head + ",".join(kept))[:MAX_DETAIL]
 
 
+def _admin_log_mark():
+    """The newest Django admin log entry before the request, or None when it cannot be read."""
+    from django.contrib.admin.models import LogEntry
+
+    try:
+        return LogEntry.objects.order_by("-pk").values_list("pk", flat=True).first() or 0
+    except Exception:
+        logger.exception("Could not read the admin log before an admin save")
+        return None
+
+
+def _admin_saved(user, mark):
+    """Whether the admin wrote its own log entry for ``user`` during the request: it does for every add, change and
+    delete it saves, and for none it refuses. Unknown (no mark) counts as saved: a refusal recorded is better than a
+    change missed."""
+    if mark is None:
+        return True
+    from django.contrib.admin.models import LogEntry
+
+    return LogEntry.objects.filter(pk__gt=mark, user_id=user.pk).exists()
+
+
 class AuditLogMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
@@ -228,28 +250,30 @@ class AuditLogMiddleware:
                 fields = _summarise_body(request)
             except Exception:
                 fields = ""
+        mark = _admin_log_mark() if admin_save else None
         response = self.get_response(request)
         try:
             if admin_save:
-                self._maybe_log_admin(request, response, fields)
+                self._maybe_log_admin(request, response, fields, mark)
             else:
                 self._maybe_log(request, response, fields)
         except Exception:  # audit logging must never break the app
             logger.exception("Failed to write audit log entry")
         return response
 
-    def _maybe_log_admin(self, request, response, fields):
-        """An admin save: a POST the admin answers with a redirect, which it does only once a form is saved."""
+    def _maybe_log_admin(self, request, response, fields, mark=None):
+        """An admin save: a POST the admin answers with a redirect and logs in its own history. A redirect alone is not
+        enough: the admin also redirects, with a message, when it refuses (an object gone, no item selected)."""
         user = getattr(request, "user", None)
         if response.status_code != 302 or not (user and user.is_authenticated):
             return
         target = _admin_target(request)
-        if target is None:
+        if target is None or not _admin_saved(user, mark):
             return
         action, object_type, object_id = target
         fields = fields or _summarise_body(request, form=True)
 
-        from .models import AuditLog
+        from .events import write_entry
         names = [f for f in fields.split(",") if f and f not in ADMIN_FORM_NOISE and not f.startswith("_")]
         model = object_type.rsplit(".", 1)[-1].replace("_", " ")
         selected = request.POST.getlist("_selected_action")
@@ -258,7 +282,7 @@ class AuditLogMiddleware:
             detail = f"{chosen} on {len(selected)} {model} records in the Django admin"
         else:
             detail = f"{VERBS[action]} {model}{' ' + object_id if object_id else ''} in the Django admin"
-        AuditLog.objects.create(
+        write_entry(
             user=user, action=action, object_type=object_type[:80],
             object_id=object_id[:80], detail=_detail(detail, ",".join(names)), ip_address=_client_ip(request),
         )
@@ -274,7 +298,7 @@ class AuditLogMiddleware:
             return
         fields = fields or _summarise_body(request, form=True) or _applied_names(response)
 
-        from .models import AuditLog
+        from .events import write_entry
         ip = _client_ip(request)
         segment = request.path.strip("/").split("/")
         object_type = segment[1] if len(segment) > 1 else ""
@@ -292,7 +316,7 @@ class AuditLogMiddleware:
             fields, ignored = _recognised(response, fields)
         detail = (_detail(phrase, fields, ignored) if phrase
                   else _call_detail(f"{request.method} {request.path}", fields))
-        AuditLog.objects.create(
+        write_entry(
             user=user, action=action, object_type=object_type[:80],
             object_id=object_id[:80], detail=detail, ip_address=ip,
         )

@@ -141,7 +141,8 @@ export default function NotificationBell() {
                   {SEV_WORD[i.severity] ? <span className="sr-only">{SEV_WORD[i.severity]}: </span> : null}
                   {i.title}
                 </span>
-                <Label className="mt-1 block truncate">{i.detail}</Label>
+                {/* Whole, not cut to one line: a vendor alert's second sentence says answers are waiting for review. */}
+                <Label className="mt-1 block whitespace-normal break-words">{i.detail}</Label>
               </button>
               <button
                 type="button"

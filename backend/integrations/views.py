@@ -1,3 +1,4 @@
+from django.db import transaction
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import SAFE_METHODS, BasePermission
@@ -38,10 +39,13 @@ class JiraConfigView(APIView):
         return Response(JiraConfigSerializer(JiraIntegration.get_solo()).data)
 
     def patch(self, request):
-        config = JiraIntegration.get_solo()
-        ser = JiraConfigSerializer(config, data=request.data, partial=True)
-        ser.is_valid(raise_exception=True)
-        ser.save()
+        with transaction.atomic():
+            # The settings as they stand now, held until this edit commits: two edits take turns, and the second keeps
+            # or clears the token by the address the first left, rather than writing back the copy it read before.
+            config = JiraIntegration.objects.select_for_update().get(pk=JiraIntegration.get_solo().pk)
+            ser = JiraConfigSerializer(config, data=request.data, partial=True)
+            ser.is_valid(raise_exception=True)
+            ser.save()
         return Response(JiraConfigSerializer(config).data)
 
 

@@ -24,7 +24,7 @@ then recorded in CHANGELOG.md.
 
 ## Reviews
 
-Fifteen in total, of which **eight were independent**. Each had its findings
+Seventeen in total, of which **nine were independent**. Each had its findings
 fixed before the release that followed, apart from those its record accepts or
 defers with the reasoning: two informational findings of the 0.2.0 review (S-17
 and S-18, accepted), one of the 0.9.5h review (L-8, a passkey as proof when
@@ -33,10 +33,11 @@ fixed only in part (H-14, where the throttle key was fixed but no per-account
 lockout was added, and H-16, where a new upload version still clears
 quarantine), two of the 0.9.5ob review (the application half of OPS-05 and
 ROB-09, deferred), one of the 0.9.5oi review fixed in part (F1, where the
-sealed manifest still names a package's predecessor), and two of the 0.9.5ok
-review left as they are (A16, administrators who work across workspaces are
-not listed in a workspace's access review, and B7, a vendor's unread
-questionnaire counts as assurance) with nine more fixed in part. [REVIEWS.md](REVIEWS.md) holds the method, every finding and its
+sealed manifest still names a package's predecessor), one of the 0.9.5ok
+review left as it is (A16, administrators who work across workspaces are not
+listed in a workspace's access review) with nine more fixed in part (its other
+open item, B7, and the rest of C12 were closed in 0.9.5om), and the few
+narrow items the 0.9.5om record lists as left. [REVIEWS.md](REVIEWS.md) holds the method, every finding and its
 status today, and a section on what was deliberately left alone.
 
 Here each review is named by the release it reviewed. In REVIEWS.md a review
@@ -59,7 +60,9 @@ is named by the release that closed it, as the code comments cite it, so the
 | 0.9.5ma, documentation audit | internal, run with automated agents | every document held to the code; 19 code defects fixed | [CHANGELOG.md](CHANGELOG.md) | 0.9.5mb (11), 0.9.5mc (8) |
 | 0.9.5ob, source review | **independent** | 70: 62 fixed, 6 not defects as reported, 2 deferred | [REVIEWS.md](REVIEWS.md), 0.9.5oc review | 0.9.5oc |
 | 0.9.5oi, engineering review | engineering | 5: 4 fixed, 1 fixed in part | [REVIEWS.md](REVIEWS.md), 0.9.5oj review | 0.9.5oj |
-| 0.9.5ok, source review | internal, run with automated agents | 76 (2 high): 65 fixed, 9 fixed in part, 2 left as they are | [REVIEWS.md](REVIEWS.md), 0.9.5ol review | 0.9.5ol |
+| 0.9.5ok, source review | internal, run with automated agents | 76 (2 high): 65 fixed, 9 fixed in part, 2 left as they are (B7 closed since, in 0.9.5om) | [REVIEWS.md](REVIEWS.md), 0.9.5ol review | 0.9.5ol |
+| 0.9.5ol, release review | **independent** | 10, all fixed, and 3 known items | [REVIEWS.md](REVIEWS.md), 0.9.5om review | 0.9.5om |
+| 0.9.5om, code review | internal, run with automated agents | not counted; fixed, or listed as left | [REVIEWS.md](REVIEWS.md), 0.9.5om review | 0.9.5om |
 
 The independent reviews up to 0.9.5h are the substantial ones. The 0.9.0
 review attacked tenancy, authentication, single sign-on, file ingest,
@@ -219,6 +222,12 @@ point of view.
   object-level, inheritance-aware folder access for folders and documents.
   Built-in role flags are immutable through the API. Deletion of evidence and
   restructuring of the folder tree are *manage*-level acts.
+- **Sealed evidence:** deleting evidence through the API, the Django admin or
+  `remove_demo_data` waits for sealing and sealing waits for it
+  (`attestations/locking.py`), and none of them takes a pinned document out of
+  a sealed or withdrawn package. `remove_demo_data` removes the sample data's
+  own package; a package it cannot show is the sample data's stays, and the
+  command reports it.
 - **Audit trail:** every successful mutating API call and every change
   saved in the Django admin (actor, action, record, changed field names, the
   client's address) plus sign-in, failed sign-in (with reason) and sign-out,
@@ -232,7 +241,9 @@ point of view.
   workspace (which owns its trail) cannot be deleted there. The client's
   address is found along `X-Forwarded-For` as `NUM_PROXIES` says, as the rate
   limits find it, so it is only as right as that setting. Requests the API
-  refuses are not recorded, failed sign-ins apart. Anyone with write access to
+  refuses are not recorded, failed sign-ins apart. Each entry is written in a
+  savepoint of its own, so an entry that cannot be written does not undo the
+  change it records. Anyone with write access to
   the database can still change the trail. Keep `/admin/` to the few people
   who need it (checklist item 7).
 - **Transport/headers:** Django sends `nosniff`, `X-Frame-Options: DENY` and
@@ -626,6 +637,8 @@ audit IPs. See the 0.1.x entries in [CHANGELOG.md](CHANGELOG.md).
   id and fingerprint; its first call also creates the signing key file when
   none exists. Refuse it to outside callers at your reverse proxy if that
   disclosure matters more to you than those notices.
+- **SQLite writers wait.** On SQLite a writer waits up to about 5 seconds for
+  another before failing. Use PostgreSQL where writes run concurrently.
 - **No third-party penetration test has been performed.** The reviews in this
   document were code-level reviews with automated tests; a professional
   assessment is recommended before hosting regulated data.

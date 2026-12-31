@@ -11,6 +11,7 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from config.saving import drop_unchanged
 from notifications.wording import count_of
 
 from .models import MfaDevice, Role
@@ -62,6 +63,60 @@ def other_active_administrator(user):
     )
 
 
+LAST_ADMINISTRATOR = "This is the last active administrator. Assign the role to someone else before removing it."
+LAST_ADMINISTRATOR_DELETE = "This is the last active administrator and cannot be deleted."
+KEEP = object()  # a value the change leaves as it is
+
+
+def administrator_role(role):
+    """Whether holding ``role`` makes an account an administrator: it manages users and is not an auditor role, which
+    holds no capability whatever it stores (``User._cap``). The test other_active_administrator() makes in SQL."""
+    return bool(role and role.can_manage_users and not role.is_auditor)
+
+
+def last_administrator_would_go(current, *, active=True, role=KEEP, superuser=KEEP):
+    """Whether a change to ``current`` would take away the workspace's last active administrator: the rule the API and
+    the Django admin share. ``current`` is the user as it stands now, read after lock_administrators(); the keywords
+    are what the change sets (``active=False`` for a deactivation or a deletion; ``superuser=False`` for a deletion or
+    a demotion), and anything left as KEEP stays as it is. A superuser who stays one is not judged: the API never
+    changes or deletes one through this rule."""
+    superuser = current.is_superuser if superuser is KEEP else superuser
+    if current.is_superuser and superuser:
+        return False
+    if not (current.is_superuser or administrator_role(current.role)):
+        return False
+    role = current.role if role is KEEP else role
+    stays = active and (superuser or administrator_role(role))
+    return not stays and not other_active_administrator(current)
+
+
+ROLE_LAST_ADMINISTRATOR = ("Removing user management from this role would leave no active administrator. Give "
+                           "another account a role that manages users first.")
+ROLE_LAST_ADMINISTRATOR_DELETE = ("Deleting this role would leave no active administrator. Give another account a "
+                                  "role that manages users first.")
+
+
+def administrator_remains_without(role):
+    """Whether an active superuser, or an active account whose role is another one that manages users, is left."""
+    return (
+        User.objects.filter(is_active=True)
+        .filter(Q(is_superuser=True)
+                | (Q(role__can_manage_users=True, role__is_auditor=False) & ~Q(role=role)))
+        .exists()
+    )
+
+
+def administrator_role_would_go(current, *, manages=KEEP, auditor=KEEP, deleted=False):
+    """Whether a change to role ``current`` (or its deletion) would leave the workspace with no active administrator:
+    the rule the API and the Django admin share. ``current`` is the role as it stands, read after
+    lock_administrators(). Judged only when the change takes user management away: ``manages=False``, ``auditor=True``
+    on a role that was not an auditor role, or ``deleted``; anything left as KEEP stays as it is."""
+    takes_away = deleted or manages is False or (auditor is True and not current.is_auditor)
+    if not (administrator_role(current) and takes_away):
+        return False
+    return not administrator_remains_without(current)
+
+
 class RoleViewSet(viewsets.ModelViewSet):
     queryset = Role.objects.all()
     serializer_class = RoleSerializer
@@ -82,6 +137,9 @@ class RoleViewSet(viewsets.ModelViewSet):
         # No change may leave the workspace without an active administrator; dropping can_manage_users from a custom
         # role would otherwise bypass the user-level guard.
         role = serializer.instance
+        # Judged against the copy this request read, before the fresh one is swapped in below: a value sent back as it
+        # was read is no change, and must not overwrite what another edit committed meanwhile.
+        drop_unchanged(role, serializer.validated_data)
         removing = serializer.validated_data.get("can_manage_users", True) is False
         with transaction.atomic():
             if removing:
@@ -91,24 +149,12 @@ class RoleViewSet(viewsets.ModelViewSet):
             current = Role.objects.select_for_update(no_key=True).filter(pk=role.pk).first()
             if current is None:
                 raise NotFound()
-            if removing and current.can_manage_users and not self._administrator_remains_without(current):
-                raise PermissionDenied(
-                    "Removing user management from this role would leave no active "
-                    "administrator. Give another account a role that manages users first."
-                )
+            if administrator_role_would_go(current, manages=serializer.validated_data.get("can_manage_users", KEEP)):
+                raise PermissionDenied(ROLE_LAST_ADMINISTRATOR)
             serializer.instance = current
             # The auditor rule again, against the role as it is now.
             serializer.validate(dict(serializer.validated_data))
             serializer.save()
-
-    @staticmethod
-    def _administrator_remains_without(role):
-        return (
-            User.objects.filter(is_active=True)
-            .filter(Q(is_superuser=True)
-                    | (Q(role__can_manage_users=True, role__is_auditor=False) & ~Q(role=role)))
-            .exists()
-        )
 
     def perform_destroy(self, instance):
         if instance.is_system:
@@ -153,9 +199,6 @@ class UserViewSet(viewsets.ModelViewSet):
             return UserWriteSerializer
         return UserSerializer
 
-    def _other_active_admins(self, excluding):
-        return other_active_administrator(excluding)
-
     def perform_update(self, serializer):
         target = serializer.instance
         actor = self.request.user
@@ -174,6 +217,9 @@ class UserViewSet(viewsets.ModelViewSet):
             if "role" in data and data["role"] != target.role:
                 raise PermissionDenied("You cannot change your own role. Ask another administrator.")
 
+        # Only what this request changes against the copy it read; the password is always a change. Done before the
+        # account is re-read below, so a value sent back as it was read cannot overwrite a change made meanwhile.
+        drop_unchanged(target, data, keep=("password",))
         deactivating = data.get("is_active") is False
         with transaction.atomic():
             # Taken for any deactivation or role change, whatever the copy read before says the role is, so the check
@@ -184,18 +230,8 @@ class UserViewSet(viewsets.ModelViewSet):
             current = current_user(target.pk)
             if current is None:
                 raise NotFound()
-            new_role = data.get("role", current.role)
-            loses_admin = (
-                current.role and current.role.can_manage_users
-                and (new_role is None or not new_role.can_manage_users)
-            )
-            if (deactivating or loses_admin) and not current.is_superuser:
-                if current.role and current.role.can_manage_users:
-                    if not self._other_active_admins(current):
-                        raise PermissionDenied(
-                            "This is the last active administrator. Assign the role to "
-                            "someone else before removing it."
-                        )
+            if last_administrator_would_go(current, active=not deactivating, role=data.get("role", KEEP)):
+                raise PermissionDenied(LAST_ADMINISTRATOR)
             serializer.instance = current
             serializer.save()
 
@@ -241,9 +277,8 @@ class UserViewSet(viewsets.ModelViewSet):
             current = current_user(instance.pk)
             if current is None:
                 return
-            if current.role and current.role.can_manage_users:
-                if not self._other_active_admins(current):
-                    raise PermissionDenied("This is the last active administrator and cannot be deleted.")
+            if last_administrator_would_go(current, active=False):
+                raise PermissionDenied(LAST_ADMINISTRATOR_DELETE)
             current.delete()
 
     @action(detail=False, methods=["get", "patch"], permission_classes=[IsAuthenticated])

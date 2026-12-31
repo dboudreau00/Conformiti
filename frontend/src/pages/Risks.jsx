@@ -67,6 +67,9 @@ export default function Risks({ me }) {
   const canManage = !!me?.capabilities?.manage_frameworks;
   const canEditRisk = (r) => canManage || (r?.owner != null && r.owner === me?.id);
   const selected = risks.find((r) => r.id === selectedId) || null;
+  // The risk open when a save or a note comes back, not when it was sent: its answer must not land on another risk.
+  const selectedNow = useRef(selectedId);
+  selectedNow.current = selectedId;
 
   // Without a summary the counts are worked out from the loaded register (see `stats`).
   const loadSummary = useCallback(async () => {
@@ -144,37 +147,51 @@ export default function Risks({ me }) {
     setRisks((rs) => rs.map((r) => (r.id === updated.id ? updated : r)));
   }
 
+  // One save at a time, in the order asked: a plan saved by the click that took the focus out of the due date waits for
+  // the date's save, and their answers land in the order the server applied them. A failure stays on screen when a
+  // later save in the same run succeeds.
+  const saves = useRef(Promise.resolve());
+  const inFlight = useRef(0);
   // Resolves to whether the change was saved: the due-date field puts the saved date back when it was not.
-  async function patch(payload) {
-    if (!selected) return false;
+  function patch(payload) {
+    if (!selected) return Promise.resolve(false);
+    const id = selected.id;
+    inFlight.current += 1;
     setSaving(true);
     setNotice(null);
-    try {
-      const { data } = await api.patch(`/risks/${selected.id}/`, payload);
-      applyUpdate(data);
-      await loadSummary();
-      refreshCounts();
-      setNotice({ ok: true, text: "Changes saved." });
-      return true;
-    } catch (e) {
-      setNotice({ ok: false, text: errorText(e, "Couldn't save that change.") });
-      return false;
-    } finally {
-      setSaving(false);
-    }
+    const turn = saves.current.then(async () => {
+      try {
+        const { data } = await api.patch(`/risks/${id}/`, payload);
+        applyUpdate(data);
+        await loadSummary();
+        refreshCounts();
+        if (selectedNow.current === id) setNotice((n) => (n && !n.ok ? n : { ok: true, text: "Changes saved." }));
+        return true;
+      } catch (e) {
+        if (selectedNow.current === id) setNotice({ ok: false, text: errorText(e, "Couldn't save that change.") });
+        return false;
+      } finally {
+        inFlight.current -= 1;
+        if (inFlight.current === 0) setSaving(false);
+      }
+    });
+    saves.current = turn;
+    return turn;
   }
 
   async function addNote(text) {
     if (!selected) return false;
+    const id = selected.id;
     setAddingNote(true);
     setNotesErr("");
     try {
-      const { data } = await api.post("/risk-notes/", { risk: selected.id, text });
-      setNotes((ns) => [...ns, data]);
-      setRisks((rs) => rs.map((r) => (r.id === selected.id ? { ...r, note_count: (r.note_count || 0) + 1 } : r)));
+      const { data } = await api.post("/risk-notes/", { risk: id, text });
+      // Listed only under the risk it was written on: another may be open by now.
+      if (selectedNow.current === id) setNotes((ns) => [...ns, data]);
+      setRisks((rs) => rs.map((r) => (r.id === id ? { ...r, note_count: (r.note_count || 0) + 1 } : r)));
       return true;
     } catch (e) {
-      setNotesErr(errorText(e, "Couldn't add the note."));
+      if (selectedNow.current === id) setNotesErr(errorText(e, "Couldn't add the note."));
       return false;
     } finally {
       setAddingNote(false);

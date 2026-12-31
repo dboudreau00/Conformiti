@@ -72,10 +72,12 @@ class Command(BaseCommand):
                             "current key, so it was left untouched."
                         ))
                         continue
-                    # Assigning plaintext makes pre_save encrypt under the newest key.
-                    setattr(instance, attname, plaintext)
-                    instance.save(update_fields=[attname])
-                    rotated += 1
+                    envelope = fieldcrypto.encrypt(plaintext, field.aad_for_instance(instance))
+                    # Written only while the column still holds what was read. A secret set since (a webhook replaced,
+                    # an authenticator set up again) is already under the newest key, and the old one re-encrypted
+                    # over it would be the change lost.
+                    if model._base_manager.filter(pk=instance.pk, **{attname: raw}).update(**{attname: envelope}):
+                        rotated += 1
             total_rotated += rotated
             self.stdout.write(f"    rotated {count_of(rotated, 'row')} onto {newest}")
 

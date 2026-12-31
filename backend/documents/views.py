@@ -6,7 +6,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import APIException, ErrorDetail, NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import ErrorDetail, NotFound, PermissionDenied, ValidationError
 from rest_framework.filters import OrderingFilter
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -31,6 +31,7 @@ from . import preview as preview_lib
 from .scanning import scan_or_raise
 from .permissions import DocumentAccessPermission, FolderAccessPermission
 from .serializers import (
+    Conflict,
     DocumentSerializer,
     DocumentVersionSerializer,
     FolderPermissionSerializer,
@@ -42,12 +43,6 @@ from .uploads import validate_upload
 
 
 REVIEWS_CAP = 500
-
-
-class Conflict(APIException):
-    status_code = 409
-    default_detail = "Someone else changed this at the same moment. Reload and try again."
-    default_code = "conflict"
 
 
 def _refuse_if_sealed_evidence(documents, detail):
@@ -82,14 +77,15 @@ def _refuse_unless_committable():
 
 
 def _parent_chain(folder_id):
-    """Ids from ``folder_id`` up to its top-level folder, or None for a chain that loops or runs past the ceiling."""
+    """``(ids, complete)``: the ids from ``folder_id`` upward, none twice and at most one past the ceiling, and whether
+    they reach a top-level folder (not when the chain loops or runs past the ceiling)."""
     chain, node = [], folder_id
     while node is not None:
         if node in chain or len(chain) > MAX_FOLDER_DEPTH:
-            return None
+            return chain, False
         chain.append(node)
         node = Folder.objects.filter(pk=node).values_list("parent_id", flat=True).first()
-    return chain
+    return chain, True
 
 
 def _natural_key(name):
@@ -197,7 +193,7 @@ class FolderViewSet(viewsets.ModelViewSet):
         moved row anyway."""
         from attestations.locking import hold_folders
 
-        chain = (_parent_chain(new_parent.pk) or [new_parent.pk]) if new_parent is not None else []
+        chain = _parent_chain(new_parent.pk)[0] if new_parent is not None else []
         held = hold_folders({folder.pk, *chain}, no_key=False)
         if folder.pk not in held:
             raise NotFound()
@@ -205,12 +201,17 @@ class FolderViewSet(viewsets.ModelViewSet):
             return
         if new_parent.pk not in held:
             raise ValidationError({"parent": _missing_pk(new_parent.pk)})
-        now = _parent_chain(new_parent.pk)
-        if now is None or folder.pk in now:
+        now, complete = _parent_chain(new_parent.pk)
+        if folder.pk in now:
             raise ValidationError({"parent": ["A folder cannot be moved inside itself or one of its subfolders."]})
-        if not set(now) <= held:
+        if complete and not set(now) <= held:
             # Above the destination the tree changed after it was read: the chain is not all held, so not all checked.
             raise Conflict()
+        # The depth ceiling the serializer checked before these locks, again on the tree as it stands: a move that
+        # committed meanwhile under this folder can be within the ceiling alone and past it with this one. Such a move
+        # holds this folder (its destination's chain runs through it), so the height read here cannot change under it.
+        if not complete or len(now) + folder.subtree_height() > MAX_FOLDER_DEPTH:
+            raise ValidationError({"parent": [f"Folders can be nested at most {MAX_FOLDER_DEPTH} levels deep."]})
 
     def perform_destroy(self, instance):
         from attestations.locking import delete_folder
@@ -399,7 +400,6 @@ class DocumentViewSet(viewsets.ModelViewSet):
             # Destination first: checking the source first answered 403 for a hidden folder and 400 for a missing one.
             self._require_target_folder(new_folder)
             self._require_folder_edit(serializer.instance.folder)
-        before = serializer.instance.next_review_date
         clock = (serializer.instance.review_cadence, serializer.instance.last_reviewed)
         with transaction.atomic() if moving else nullcontext():
             if moving:
@@ -411,19 +411,30 @@ class DocumentViewSet(viewsets.ModelViewSet):
         # reviewed would count from today again, so correcting a typo would push its review out a whole cadence.
         if (doc.review_cadence, doc.last_reviewed) == clock:
             return
-        doc.compute_next_review()
-        fields = ["next_review_date"]
-        # A changed review date needs fresh reminder windows, or the overdue sentinel silences every later reminder.
-        if doc.next_review_date != before:
-            doc.reminders_sent = []
-            fields.append("reminders_sent")
-        doc.save(update_fields=fields)
+        with transaction.atomic():
+            # From the row as it stands, held: this request wrote only what it changed, so a cadence or review date
+            # another edit set meanwhile is part of the clock too.
+            row = Document.objects.select_for_update(no_key=True).filter(pk=doc.pk).first()
+            if row is None:
+                raise NotFound()
+            before = row.next_review_date
+            row.compute_next_review()
+            fields = ["next_review_date"]
+            # A changed review date needs fresh reminder windows, or the overdue sentinel silences every later reminder.
+            if row.next_review_date != before:
+                row.reminders_sent = []
+                fields.append("reminders_sent")
+            row.save(update_fields=fields)
+        for name in ("review_cadence", "last_reviewed", "next_review_date", "reminders_sent"):
+            setattr(doc, name, getattr(row, name))
 
     @action(detail=True, methods=["post"])
     def rename(self, request, pk=None):
         doc = self.get_object()
         self._require_folder_edit(doc.folder)
-        name = (request.data.get("name") or "").strip()
+        name = request.data.get("name")
+        # Text only: a number or a list has no strip(), and answered 500.
+        name = name.strip() if isinstance(name, str) else ""
         if not name:
             raise ValidationError({"name": "A new name is required."})
         doc.name = name[:255]

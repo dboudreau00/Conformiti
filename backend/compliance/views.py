@@ -1,6 +1,6 @@
 import csv
 
-from django.db.models import Count, Q
+from django.db.models import Count, Prefetch, Q
 from django.http import HttpResponse
 from rest_framework import viewsets
 from rest_framework.decorators import action
@@ -45,10 +45,23 @@ def _controls_with_evidence_counts(user, qs=None):
 
 
 class FrameworkViewSet(viewsets.ModelViewSet):
-    queryset = Framework.objects.prefetch_related("categories").all()
+    # The counts each row shows, in the list's own queries: counted per framework and per category they cost two
+    # queries a framework and one a category, on every load of the Controls page. The orders are spelled out, as
+    # aggregate queries drop Meta.ordering.
+    queryset = Framework.objects.prefetch_related(
+        Prefetch("categories", queryset=ControlCategory.objects.annotate(n_controls=Count("controls"))
+                 .order_by("order", "key", "id"))
+    ).annotate(
+        n_controls=Count("categories__controls", distinct=True),
+        n_implemented=Count("categories__controls", distinct=True,
+                            filter=Q(categories__controls__status=Control.Status.IMPLEMENTED)),
+    ).order_by("name", "key", "id")
     serializer_class = FrameworkSerializer
     permission_classes = [CanManageFrameworks]
     lookup_field = "key"
+    # Sorting by a relation (?ordering=categories) would join it and split each framework into a row per category,
+    # each with part of the counts.
+    ordering_fields = ["name", "key", "version"]
     # DELETE would take the seeded catalog and every evidence link on it; PUT is PATCH with a rename allowed.
     http_method_names = ["get", "post", "patch", "head", "options"]
 
@@ -175,16 +188,23 @@ class ControlMappingViewSet(viewsets.ReadOnlyModelViewSet):
     search_fields = ["theme"]
 
 
-def _document_id(value):
-    """A document id as an int; a numeric string is accepted so it matches the integer pks compared later."""
+def _whole_id(value):
+    """An id sent in a body as an int, or None for anything else. A numeric string is accepted so it matches the integer
+    pks compared later; true, a fraction or a number past the database's integer type is no id (the last would raise
+    OverflowError in the query, a 500 for what is only a wrong id)."""
     number = None
     if isinstance(value, (int, str)) and not isinstance(value, bool):
         try:
             number = int(value)
         except ValueError:
             pass
-    # Past the database's integer type the query raises OverflowError, a 500 for what is only a wrong id.
-    if number is None or abs(number) >= 2 ** 63:
+    return None if number is None or abs(number) >= 2 ** 63 else number
+
+
+def _document_id(value):
+    """A document id as an int, or a 400 that names the value."""
+    number = _whole_id(value)
+    if number is None:
         raise ValidationError({"documents": f"\"{str(value)[:40]}\" is not a document in the library."})
     return number
 
@@ -232,9 +252,10 @@ class ControlEvidenceViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["post"])
     def bulk(self, request):
         """Attach several documents to one control in a single call."""
-        try:
-            control = Control.objects.get(pk=request.data.get("control"))
-        except (Control.DoesNotExist, TypeError, ValueError):
+        # Only a whole id: Django would read true as control 1 and 1.5 as control 1.
+        control_id = _whole_id(request.data.get("control"))
+        control = Control.objects.filter(pk=control_id).first() if control_id is not None else None
+        if control is None:
             raise ValidationError({"control": "That control was not found."})
         raw_ids = request.data.get("documents")
         if not isinstance(raw_ids, list) or not raw_ids:

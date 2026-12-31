@@ -281,9 +281,10 @@ function DocActionsMenu({
 function AccessEditor({ perms, permsErr, onRetry, roles, users, busy, grantBy, onGrantBy, grant, onGrantChange, onGrant, onRevoke }) {
   const list = grantBy === "role" ? roles : users;
   return (
-    <div id="folder-access" className="border-b border-line bg-surface-2 px-5 py-4">
+    // A region named by its heading: when the last grant is revoked, the focus goes to that heading.
+    <div id="folder-access" role="region" aria-labelledby="folder-access-title" className="border-b border-line bg-surface-2 px-5 py-4">
       <div className="mb-3 flex items-center justify-between gap-4">
-        <Label className="whitespace-normal">Folder access</Label>
+        <Label as="h3" id="folder-access-title" className="whitespace-normal">Folder access</Label>
         {permsErr ? <Label>- grants</Label> : perms ? <Label>{perms.length} {perms.length === 1 ? "grant" : "grants"}</Label> : null}
       </div>
       {permsErr ? (
@@ -768,17 +769,26 @@ export default function Documents({ me }) {
       onConfirm: () => reallyDeleteFolder(),
     });
   }
+  // Runs inside the confirmation dialog, so a failure must throw: through run() it closed the dialog as if the folder
+  // had gone.
   async function reallyDeleteFolder() {
     const id = folder.id;
-    const ok = await run(() => api.delete(`/folders/${id}/`), "Folder deleted.");
-    if (ok) {
-      setFolderId(null);
-      setDocs([]);
-      setEditor(null);
-      setShowPerms(false);
-      setShowUpload(false);
-      loadTree();
+    setMsg(null);
+    setBusy(true);
+    try {
+      await api.delete(`/folders/${id}/`);
+    } catch (e) {
+      throw new Error(errorText(e, "Couldn't delete the folder."));
+    } finally {
+      setBusy(false);
     }
+    setMsg({ ok: true, text: "Folder deleted." });
+    setFolderId(null);
+    setDocs([]);
+    setEditor(null);
+    setShowPerms(false);
+    setShowUpload(false);
+    loadTree();
   }
 
   const mix = useMemo(

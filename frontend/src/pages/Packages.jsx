@@ -150,9 +150,18 @@ export default function Packages({ me }) {
     const fresh = await fetchAll(`/package-controls/?package=${id}`);
     if (selectedNow.current === id) setRows(fresh);
   };
+  const reloadGrants = async () => {
+    const id = selectedNow.current;
+    if (id == null) return;
+    const fresh = await fetchAll(`/package-grants/?package=${id}`);
+    if (selectedNow.current === id) setGrants(fresh);
+  };
 
-  async function loadPackages(keep = selectedNow.current) {
+  // `asked` names a package to show (one just made); otherwise the one selected once the list is back, which a click made
+  // while the list was on its way has changed.
+  async function loadPackages(asked) {
     const data = await fetchAll("/evidence-packages/");
+    const keep = asked ?? selectedNow.current;
     setPackages(data);
     setListErr(null);
     const next = data.find((p) => p.id === keep) || data[0] || null;
@@ -320,24 +329,24 @@ export default function Packages({ me }) {
     }
     return act(`row-${row.id}`, async () => {
       await api.patch(`/package-controls/${row.id}/`, { [field]: value });
-      setRows(await fetchAll(`/package-controls/?package=${selectedId}`));
+      await reloadRows();
     });
   };
   const submitNotTested = (reason) => rethrowing(`row-${ask.row.id}`, async () => {
     await api.patch(`/package-controls/${ask.row.id}/`, { [ask.field]: "not_tested", not_tested_reason: reason });
-    setRows(await fetchAll(`/package-controls/?package=${selectedId}`));
+    await reloadRows();
   })();
 
   // Both confirmations rethrow: a refused request (a draft sealed in another tab) must show in the dialog, not close it as if it worked.
   const removeControl = (row) => rethrowing(`row-${row.id}`, async () => {
     await api.delete(`/package-controls/${row.id}/`);
-    setRows(await fetchAll(`/package-controls/?package=${selectedId}`));
+    await reloadRows();
     await loadPackages();
   }, `${row.control_ref} removed from the package.`)();
 
   const submitRevoke = () => rethrowing(`revoke-${ask.grant.id}`, async () => {
     await api.delete(`/package-grants/${ask.grant.id}/`);
-    setGrants(await fetchAll(`/package-grants/?package=${selectedId}`));
+    await reloadGrants();
   }, "Access revoked.")();
 
   const onControlsAdded = async (data) => {
@@ -579,7 +588,7 @@ export default function Packages({ me }) {
                 {canAssemble && selected.status === "sealed" && !detailErr && !detailLoading ? (
                   <IssueForm key={`issue-${selected.id}`} packageId={selected.id} openRequest={issueRequest}
                              canAddAuditor={!!me?.capabilities?.manage_users} onDone={async () => {
-                    setGrants(await fetchAll(`/package-grants/?package=${selected.id}`));
+                    await reloadGrants();
                     await loadPackages();
                   }} onError={(text) => setMsg({ ok: false, text })} />
                 ) : null}
@@ -726,7 +735,7 @@ export default function Packages({ me }) {
                             <Button size="sm" variant="danger" disabled={busy === `row-${row.id}`}
                                     onClick={() => act(`row-${row.id}`, async () => {
                                       await api.post(`/package-controls/${row.id}/promote/`);
-                                      setRows(await fetchAll(`/package-controls/?package=${selectedId}`));
+                                      await reloadRows();
                                     }, "Raised in the risk register.")}>
                               Raise as a risk
                             </Button>

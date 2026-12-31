@@ -1,7 +1,8 @@
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.contrib.admin.actions import delete_selected
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from django.template.response import TemplateResponse
 from django.utils.text import capfirst
 
 from .models import Document, DocumentVersion, Folder, FolderPermission, FormTemplate
@@ -12,11 +13,28 @@ FILE_FIELDS = ("file",)
 SCAN_FIELDS = ("scan_status", "scan_signature", "scanned_at", "quarantined_at")
 
 
+class _Refused(PermissionDenied):
+    """A delete the locks refused after the confirmation page passed it (a package sealed in between): shown as an
+    admin page with the reason rather than as a bare 403."""
+
+
+def _refused_page(modeladmin, request, exc):
+    """The admin's own page with the reason as an error message. Not a redirect: the audit trail records an admin POST
+    answered with one as a change that was saved, and nothing was."""
+    modeladmin.message_user(request, str(exc), messages.ERROR)
+    context = {**modeladmin.admin_site.each_context(request), "title": "Nothing was deleted",
+               "opts": modeladmin.model._meta}
+    return TemplateResponse(request, "admin/base_site.html", context, status=409)
+
+
 def _delete_all_or_nothing(modeladmin, request, queryset):
     """The admin's own "delete selected", in one transaction: a delete refused part way also takes back the log entries
-    the action writes before it deletes."""
-    with transaction.atomic():
-        return delete_selected(modeladmin, request, queryset)
+    the action writes before it deletes, and the page says why."""
+    try:
+        with transaction.atomic():
+            return delete_selected(modeladmin, request, queryset)
+    except _Refused as exc:
+        return _refused_page(modeladmin, request, exc)
 
 
 class EvidenceDeletes:
@@ -45,15 +63,22 @@ class EvidenceDeletes:
             actions["delete_selected"] = (_delete_all_or_nothing, name, description)
         return actions
 
+    def delete_view(self, request, object_id, extra_context=None):
+        # The admin's delete runs in its own transaction, which the refusal has rolled back by the time it is caught.
+        try:
+            return super().delete_view(request, object_id, extra_context)
+        except _Refused as exc:
+            return _refused_page(self, request, exc)
+
     def locked(self, delete, target):
         from attestations.locking import EvidenceHeld, Interrupted, KeptChanging
 
         try:
             delete(target)
         except EvidenceHeld:
-            raise PermissionDenied(self.refused)
+            raise _Refused(self.refused)
         except (KeptChanging, Interrupted):
-            raise PermissionDenied("Someone else changed this at the same moment. Reload and try again.")
+            raise _Refused("Someone else changed this at the same moment. Reload and try again.")
 
 
 class FolderPermissionInline(admin.TabularInline):

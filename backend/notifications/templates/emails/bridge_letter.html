@@ -10,7 +10,8 @@
     <p>
       An auditor will ask for the bridge letter covering the gap between that report's period end and the
       next report. Ask {{ vendor.name }}{% if vendor.contact_email %} (<a href="mailto:{{ vendor.contact_email }}">{{ vendor.contact_email }}</a>){% endif %}
-      for it now, then file it against the vendor in Conformiti
+      for it now, then {% if owner_records %}file it{% else %}have a framework manager file it{% endif %} against the
+      vendor in Conformiti
       (<em>Vendors &rsaquo; {{ vendor.name }} &rsaquo; Assurance &rsaquo; Add report &rsaquo; Bridge letter</em>)
       so the reminder stops.
     </p>

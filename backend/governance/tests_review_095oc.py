@@ -8,6 +8,7 @@ from accounts import tenancy
 from accounts.models import User, Workspace
 from governance import views as governance_views
 from governance.models import AccessReview, AccessReviewItem, Risk
+from governance.tests import complete
 from governance.risk_import import normalize, parse_upload
 from testutils import APITestBase, make_roles, make_user, make_xlsx
 
@@ -76,7 +77,7 @@ class LastAdministratorTests(APITestBase):
             self.assertEqual(
                 client.patch(f"/api/access-review-items/{item['id']}/", {"decision": decision}, format="json")
                 .status_code, 200)
-        r = client.post(f"/api/access-reviews/{rid}/complete/")
+        r = complete(client, rid)
         self.assertEqual(r.status_code, 200, r.data)
         return beta, admins, viewer, r.data["applied"]
 

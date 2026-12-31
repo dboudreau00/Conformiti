@@ -243,6 +243,30 @@ class TenantQuerySet(models.QuerySet):
         self._pin()
         return super().aggregate(*args, **kwargs)
 
+    def iterator(self, *args, **kwargs):
+        # Reads in chunks without _fetch_all, so it needs the condition of its own.
+        self._pin()
+        return super().iterator(*args, **kwargs)
+
+    # The writes. update() reaches the database without _chain(), so unpinned it would change every organisation's
+    # rows; delete() and bulk_update() derive a queryset first and are pinned through it, and are pinned here as well
+    # so the rule does not rest on how Django builds them.
+    def update(self, **kwargs):
+        self._pin()
+        return super().update(**kwargs)
+
+    def _update(self, values):
+        self._pin()
+        return super()._update(values)
+
+    def delete(self):
+        self._pin()
+        return super().delete()
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        self._pin()
+        return super().bulk_update(objs, fields, batch_size=batch_size)
+
     def bulk_create(self, objs, *args, **kwargs):
         for obj in objs:
             obj.assign_workspace()

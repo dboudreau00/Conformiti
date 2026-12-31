@@ -18,8 +18,8 @@ from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from audit.events import write_entry
 from audit.middleware import _client_ip
-from audit.models import AuditLog
 
 from .models import OidcIdentity, Role
 
@@ -571,7 +571,8 @@ def audit(request, user, ok, detail):
         if workspace_id is None:
             workspace_id = Workspace.objects.filter(
                 slug=settings.SSO_WORKSPACE).values_list("pk", flat=True).first()
-        AuditLog.objects.create(
+        # In a savepoint of its own (write_entry), so a failed entry cannot take the caller's transaction with it.
+        write_entry(
             user=user, action="login" if ok else "login_failed", object_type="auth",
             object_id=str(user.pk) if user else "", detail=str(detail)[:255],
             ip_address=_client_ip(request), workspace_id=workspace_id,

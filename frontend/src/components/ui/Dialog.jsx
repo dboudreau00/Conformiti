@@ -22,6 +22,93 @@ function firstField(root) {
   return Array.from(root.querySelectorAll(INITIAL_FOCUS)).find((n) => !n.disabled) || null;
 }
 
+// A delete or a removal confirmed here takes away the control that opened the dialog, often with its row, and the focus
+// handed back to it fell to the page. So the dialog notes where its opener sat when it opened: each row around it (with
+// its list and its place there) and each panel around it. The focus then goes to the first control of the row that took
+// the opener's place (or the nearest one left), or to the heading of the nearest panel once its list is empty.
+const ROW = 'li, tr, [role="row"], [role="treeitem"]';
+const REGION = 'section, [role="region"], main';
+// How long after a dialog closes a reload that takes the opener's row away is still followed.
+const FOLLOW_MS = 4000;
+
+const shown = (el) => el.getClientRects().length > 0 && !el.closest('[aria-hidden="true"], [inert]');
+const usable = (el) => !!el && el.isConnected && !el.disabled && shown(el);
+const kindOf = (list) => `${list.tagName}|${list.getAttribute("role") || ""}|${list.className}`;
+
+function placeOf(el) {
+  const chain = [];
+  for (let n = el; n && n.parentElement && n !== document.body; n = n.parentElement) {
+    if (n.matches(ROW)) {
+      const list = n.parentElement;
+      chain.push({ row: n, list, at: [...list.children].indexOf(n), kind: kindOf(list) });
+    }
+    if (n.matches(REGION)) chain.push({ region: n });
+  }
+  // A list redrawn whole is found again by its kind inside the row or panel around it, never in a neighbouring row.
+  chain.forEach((step, i) => {
+    if (!step.list) return;
+    const outer = chain.slice(i + 1).map((s) => s.row || s.region).find((n) => n !== step.list && n.contains(step.list));
+    step.within = outer || null;
+  });
+  return chain;
+}
+
+function firstControl(row) {
+  if (row.matches(FOCUSABLE) && usable(row)) return row;
+  return [...row.querySelectorAll(FOCUSABLE)].find(usable) || null;
+}
+
+function standIn(chain) {
+  for (const step of chain) {
+    if (step.region) {
+      if (!step.region.isConnected) continue;
+      const heading = [...step.region.querySelectorAll("h1, h2, h3, h4")].find(shown);
+      if (!heading) continue;
+      if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+      return heading;
+    }
+    let list = step.list.isConnected ? step.list : null;
+    if (!list && step.within?.isConnected) {
+      list = [...step.within.querySelectorAll(step.list.tagName)].find((l) => kindOf(l) === step.kind) || null;
+    }
+    if (!list) continue;
+    const rows = [...list.children].filter((c) => c.matches(ROW));
+    const at = Math.min(step.at, rows.length - 1);
+    // The row now in the opener's place, then the ones after it, then the ones before it, nearest first.
+    for (const row of [...rows.slice(at), ...rows.slice(0, Math.max(at, 0)).reverse()]) {
+      const control = firstControl(row);
+      if (control) return control;
+    }
+  }
+  return null;
+}
+
+/** Hands the focus back after a dialog closes: to its opener while it can take it, otherwise to what stands in for it.
+ * A reload that ends after the dialog closed can still take the opener away, so for a moment a focus dropped to the
+ * page is picked up again; anything the person does first ends that. */
+function handBack(opener, chain) {
+  const settle = () => {
+    if (opener?.isConnected && shown(opener)) {
+      if (!opener.disabled) opener.focus?.();
+      return;
+    }
+    standIn(chain)?.focus();
+  };
+  settle();
+  const lost = () => !document.activeElement || document.activeElement === document.body;
+  const watch = new MutationObserver(() => { if (lost()) settle(); });
+  watch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
+  const stop = () => {
+    watch.disconnect();
+    clearTimeout(timer);
+    document.removeEventListener("pointerdown", stop, true);
+    document.removeEventListener("keydown", stop, true);
+  };
+  const timer = setTimeout(stop, FOLLOW_MS);
+  document.addEventListener("pointerdown", stop, true);
+  document.addEventListener("keydown", stop, true);
+}
+
 export function Dialog({
   open, title, description, onClose, children, size = "md", className, closeOnOverlay = true, placement = "center",
 }) {
@@ -29,6 +116,7 @@ export function Dialog({
   const descId = useId();
   const frame = useRef(null);
   const restoreTo = useRef(null);
+  const restorePlace = useRef([]);
   // Read through a ref: as an effect dependency a fresh onClose each render would rebuild the focus
   // trap and send focus back to the first control.
   const closeRef = useRef(onClose);
@@ -39,6 +127,7 @@ export function Dialog({
   useEffect(() => {
     if (!open) return undefined;
     restoreTo.current = document.activeElement;
+    restorePlace.current = placeOf(document.activeElement);
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     // Late-loading content is watched for its first field; focus moves only if the frame still has it.
@@ -81,7 +170,7 @@ export function Dialog({
       watch?.disconnect();
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = previous;
-      restoreTo.current?.focus?.();
+      handBack(restoreTo.current, restorePlace.current);
     };
   }, [open]);
 

@@ -1,11 +1,16 @@
+import logging
+
 from django.utils import timezone
 from rest_framework import serializers
 
 from . import scoring
+from config.saving import save_changed
 from accounts.tenancy import CurrentWorkspaceDefault
 from documents.serializers import PersonNameField, visible_folder_path
 
 from .models import Control, ControlCategory, ControlEvidence, ControlMapping, Framework
+
+logger = logging.getLogger(__name__)
 
 
 class ControlSerializer(serializers.ModelSerializer):
@@ -67,28 +72,32 @@ class ControlSerializer(serializers.ModelSerializer):
             request = self.context.get("request")
             validated_data["last_tested_by"] = getattr(request, "user", None)
             validated_data["last_tested_recorded_at"] = timezone.now()
-        control = super().update(instance, validated_data)
+        # Only the fields this request changes: a whole save writes every other field back as this copy read it,
+        # undoing a status or an owner another person set in between. Who recorded the test goes with the date.
+        keep = ("last_tested_by", "last_tested_recorded_at") if recording else ()
+        control = save_changed(instance, validated_data, keep=keep)
         if recording:
             self._audit_test(control, previous)
         return control
 
     def _audit_test(self, control, previous):
-        from audit.models import AuditLog
+        from audit.events import write_entry
         from audit.middleware import _client_ip
 
         request = self.context.get("request")
         if request is None:
             return
         try:
-            AuditLog.objects.create(
+            # In a savepoint of its own (write_entry): a failed entry must not take the saved date with it.
+            write_entry(
                 user=request.user if request.user.is_authenticated else None,
                 action="update", object_type="controls", object_id=str(control.pk),
                 detail=f"{control.control_id}: last test date changed from {previous or 'never'} "
                        f"to {control.last_tested_on}"[:255],
                 ip_address=_client_ip(request),
             )
-        except Exception:  # pragma: no cover - logging must not block the write
-            pass
+        except Exception:  # logging must not block the write, but the miss is reported
+            logger.exception("Could not record the test date change on control %s", control.pk)
 
     def get_evidence_count(self, obj):
         """Prefer the view's visibility-filtered annotation; the fallback counts only folders the requester can see."""
@@ -155,11 +164,16 @@ class ControlEvidenceSerializer(serializers.ModelSerializer):
 
 
 class ControlCategorySerializer(serializers.ModelSerializer):
-    control_count = serializers.IntegerField(source="controls.count", read_only=True)
+    control_count = serializers.SerializerMethodField()
 
     class Meta:
         model = ControlCategory
         fields = ["id", "key", "name", "order", "control_count"]
+
+    def get_control_count(self, obj):
+        """The list's annotation, else a count of its own (a framework just created or changed)."""
+        annotated = getattr(obj, "n_controls", None)
+        return annotated if annotated is not None else obj.controls.count()
 
 
 class FrameworkSerializer(serializers.ModelSerializer):
@@ -181,10 +195,20 @@ class FrameworkSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("A framework's key cannot be changed.")
         return value
 
+    def update(self, instance, validated_data):
+        # Only what this request changes: a whole save writes every other field back as this copy read it.
+        return save_changed(instance, validated_data)
+
     def get_control_count(self, obj):
+        annotated = getattr(obj, "n_controls", None)
+        if annotated is not None:
+            return annotated
         return Control.objects.filter(category__framework=obj).count()
 
     def get_implemented_count(self, obj):
+        annotated = getattr(obj, "n_implemented", None)
+        if annotated is not None:
+            return annotated
         return Control.objects.filter(
             category__framework=obj, status=Control.Status.IMPLEMENTED
         ).count()

@@ -1,6 +1,7 @@
 from rest_framework.test import APIClient
 
 from governance.models import AccessReviewItem
+from governance.tests import complete
 from testutils import PASSWORD, APITestBase
 
 
@@ -26,7 +27,7 @@ class ReviewCompletionAppliesDecisionsTests(APITestBase):
         admin, rid, items = self.start()
         for username, item in items.items():
             self.decide(admin, item, "revoke" if username == "val" else "keep")
-        r = admin.post(f"/api/access-reviews/{rid}/complete/")
+        r = complete(admin, rid)
         self.assertEqual(r.status_code, 200, r.data)
         self.assertEqual(r.data["applied"]["revoked"], ["val"])
         self.assertEqual(r.data["applied"]["skipped"], [])
@@ -43,7 +44,7 @@ class ReviewCompletionAppliesDecisionsTests(APITestBase):
         admin, rid, items = self.start()
         for username, item in items.items():
             self.decide(admin, item, "revoke" if username in ("ada",) else "keep")
-        r = admin.post(f"/api/access-reviews/{rid}/complete/")
+        r = complete(admin, rid)
         self.assertEqual(r.status_code, 200, r.data)
         self.assertEqual(r.data["applied"]["revoked"], [])
         self.assertEqual([s["username"] for s in r.data["applied"]["skipped"]], ["ada"])
@@ -54,7 +55,7 @@ class ReviewCompletionAppliesDecisionsTests(APITestBase):
         admin, rid, items = self.start()
         for username, item in items.items():
             self.decide(admin, item, "modify" if username == "owen" else "keep")
-        r = admin.post(f"/api/access-reviews/{rid}/complete/")
+        r = complete(admin, rid)
         self.assertEqual(r.status_code, 200, r.data)
         self.assertEqual(r.data["applied"], {"revoked": [], "skipped": []})
         self.owner.refresh_from_db()

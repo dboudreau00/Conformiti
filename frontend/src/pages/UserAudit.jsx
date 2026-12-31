@@ -33,6 +33,7 @@ const lastLogin = (s) => (s ? fmtDate(s) : "never");
 
 const REVIEW_KEY_STEP = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 const reviewStatus = (s) => REVIEW_STATUS[s] || REVIEW_STATUS.open;
+const decisionLabel = (d) => DECISIONS.find((x) => x.id === d)?.label || (d === "pending" ? "pending" : d);
 
 // The tone-coloured highlight and the busy state keep this off the shared SegmentedControl, which is a tab list; a
 // decision is one of three choices, so it stays a radio group with a radio group's keys.
@@ -242,18 +243,48 @@ export default function UserAudit({ me }) {
     if (ok) clearDraft(item.id);
   }
 
+  // The rows of `rev` read again, keeping the notes typed and not yet saved.
+  async function reloadItems(rev) {
+    const seq = ++loadSeq.current;
+    const r = await api.get(`/access-review-items/?review=${rev.id}`);
+    if (seq !== loadSeq.current) return;
+    const fresh = r.data.results || r.data;
+    setItems(fresh);
+    const decided = fresh.filter((i) => i.decision !== "pending").length;
+    setReviews((rs) => rs.map((x) => (x.id === rev.id ? { ...x, decided_count: decided } : x)));
+  }
+
   async function complete() {
+    const rev = review;
     setBusy("complete");
     setMsg(null);
+    // The decisions this screen shows: the server applies them only if they are still the ones on record, and refuses
+    // the completion when someone changed one since, so nothing is revoked that the reviewer did not see.
+    const decisions = Object.fromEntries(items.map((i) => [i.id, i.decision]));
+    const shownNames = Object.fromEntries(items.map((i) => [i.id, i.full_name || i.username]));
     try {
-      const { data } = await api.post(`/access-reviews/${review.id}/complete/`);
+      const { data } = await api.post(`/access-reviews/${rev.id}/complete/`, { decisions });
       // Completing reports the Revoke rows it would not touch; that report is recorded nowhere else, so it stays on screen.
-      const { applied, ...rev } = data;
-      setReview(rev);
-      setReviews((rs) => rs.map((r) => (r.id === rev.id ? rev : r)));
-      setReport({ reviewId: rev.id, revoked: applied?.revoked || [], skipped: applied?.skipped || [] });
+      const { applied, ...done } = data;
+      setReview(done);
+      setReviews((rs) => rs.map((r) => (r.id === done.id ? done : r)));
+      setReport({ reviewId: done.id, revoked: applied?.revoked || [], skipped: applied?.skipped || [] });
     } catch (e) {
-      setMsg({ kind: "err", text: errorText(e, "Couldn't complete the review.") });
+      const data = e?.response?.data;
+      if (e?.response?.status !== 409 || data?.code !== "decisions_changed") {
+        setMsg({ kind: "err", text: errorText(e, "Couldn't complete the review.") });
+        return;
+      }
+      const changed = (data.changed || []).map((c) => `${shownNames[c.id] || c.username} (now ${decisionLabel(c.decision)})`);
+      const count = changed.length === 1 ? "1 decision" : `${changed.length} decisions`;
+      let text = `Not completed. ${count} changed since this page was loaded: ${changed.join(", ")}.`;
+      try {
+        await reloadItems(rev);
+        text += " The rows show the decisions on record now: check them, then complete the review again.";
+      } catch {
+        text += " The rows could not be read again: reload the page, check them, then complete the review.";
+      }
+      setMsg({ kind: "err", text });
     } finally {
       setBusy(null);
     }

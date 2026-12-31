@@ -1,6 +1,7 @@
 """The evidence-package API. Every read goes through ``access.readable_packages``; every write is refused unless the
 package is a draft, checked in the view because ``@action`` endpoints skip serializer ``validate()``."""
 import tempfile
+from contextlib import contextmanager
 
 from django.db import IntegrityError, transaction
 from django.db.models import F, Prefetch
@@ -8,7 +9,7 @@ from django.http import FileResponse
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
@@ -44,6 +45,24 @@ class CanAssemble(BasePermission):
         if request.method in ("GET", "HEAD", "OPTIONS"):
             return bool(request.user and request.user.is_authenticated)
         return access.can_assemble(request.user)
+
+
+class NamedRowRemoved(APIException):
+    """A framework, category or control the write names was deleted after it was checked (a control set switched off
+    at the same moment): the foreign key fails as the transaction commits, and nothing is saved."""
+    status_code = 409
+    default_detail = "A framework, category or control it names was removed meanwhile. Reload and try again."
+    default_code = "conflict"
+
+
+@contextmanager
+def refusing_removed_rows():
+    """A transaction whose commit, refused for a row named in it that was deleted meanwhile, is a 409, not a 500."""
+    try:
+        with transaction.atomic():
+            yield
+    except IntegrityError:
+        raise NamedRowRemoved()
 
 
 def assert_open(package):
@@ -115,17 +134,20 @@ class EvidencePackageViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         user = self.request.user
         self._check_prior(serializer.validated_data.get("prior_package"))
-        package = serializer.save(
-            created_by=user,
-            created_by_name=(user.get_full_name() or user.get_username())[:200],
-        )
+        # One transaction: a category removed while it commits takes the package back with it, rather than leave a
+        # package whose scope was half written.
+        with refusing_removed_rows():
+            package = serializer.save(
+                created_by=user,
+                created_by_name=(user.get_full_name() or user.get_username())[:200],
+            )
         record_package_event(self.request, package, "create",
                              f"opened audit package {package.pk}: {package.name}")
 
     def perform_update(self, serializer):
         # Lock and re-read: DRF loaded the instance before this lock, and a seal that committed meanwhile would be
         # written back as a draft with an empty manifest, digest and signature.
-        with transaction.atomic():
+        with refusing_removed_rows():
             package = lock_open(serializer.instance)
             if "prior_package" in serializer.validated_data:
                 self._check_prior(serializer.validated_data.get("prior_package"), package)
@@ -141,9 +163,10 @@ class EvidencePackageViewSet(viewsets.ModelViewSet):
         if engagement is not None and not isinstance(engagement, str):
             raise ValidationError({"engagement": "Give the engagement as text."})
         try:
-            package, skipped = rollforward.roll_forward(
-                prior, request.user, name=str(request.data.get("name") or "").strip() or None,
-                engagement=engagement)
+            with refusing_removed_rows():
+                package, skipped = rollforward.roll_forward(
+                    prior, request.user, name=str(request.data.get("name") or "").strip() or None,
+                    engagement=engagement)
         except ValueError as exc:
             raise ValidationError({"detail": str(exc)})
         record_package_event(request, package, "create",
@@ -155,12 +178,12 @@ class EvidencePackageViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["get"])
     def diff(self, request, pk=None):
         package = self.get_object()
-        result = rollforward.diff(package)
-        if result is None:
+        if package.prior_package_id is None:
             raise ValidationError({"detail": "This package has no predecessor."})
-        if package.prior_package not in access.readable_packages(request.user):
+        # Before the comparison is built: it reads every control and pin of both packages.
+        if not access.readable_packages(request.user).filter(pk=package.prior_package_id).exists():
             raise PermissionDenied("The package this one was rolled forward from is not available to you.")
-        return Response(result)
+        return Response(rollforward.diff(package))
 
     def perform_destroy(self, instance):
         # A sealed package is a record of a disclosure. Withdraw it instead.
@@ -197,7 +220,7 @@ class EvidencePackageViewSet(viewsets.ModelViewSet):
         from documents.access import accessible_folder_ids
         visible = accessible_folder_ids(request.user)
 
-        with transaction.atomic():
+        with refusing_removed_rows():
             package = lock_open(package)
             # Read under the lock: a request that added the same control first is seen, not collided with.
             existing = set(package.controls.values_list("control_id", flat=True))
@@ -535,8 +558,12 @@ class PackageControlViewSet(viewsets.ModelViewSet):
                 serializer.save(**extra)
         else:
             with transaction.atomic():
-                if touching_response:
-                    lock_not_withdrawn(row.package)
+                if touching_response or touching_conclusions:
+                    package = lock_not_withdrawn(row.package)
+                    # The grant again under the lock a withdrawal takes before it revokes every grant: a conclusion
+                    # checked before a withdrawal committed must not land on the withdrawn package.
+                    if touching_conclusions and access.live_grant(user, package) is None:
+                        raise PermissionDenied("Only the auditor this package was issued to can record a conclusion.")
                 # Written against the row as it is now. Saved from the copy read before the lock, the whole row goes
                 # back: the other side's field saved a moment earlier (the auditor's conclusion beside management's
                 # response), or the place a seal has just given the control.
@@ -603,6 +630,13 @@ class PackageSampleViewSet(viewsets.ModelViewSet):
         ).select_related("package_control__package", "evidence")
 
     @staticmethod
+    def _lock_for_auditor(user, package):
+        """Lock a sealed package against withdrawal and check the caller's grant again under it."""
+        package = lock_not_withdrawn(package)
+        if access.live_grant(user, package) is None:
+            raise PermissionDenied("Only the auditor this package was issued to can change its sampling after sealing.")
+
+    @staticmethod
     def _check_evidence(row, evidence):
         if evidence is not None and evidence.package_control_id != row.pk:
             raise ValidationError({"evidence": "Pick evidence pinned to this control."})
@@ -634,6 +668,9 @@ class PackageSampleViewSet(viewsets.ModelViewSet):
         with transaction.atomic():
             if package.is_open:
                 lock_open(package)
+            else:
+                # Under the lock a withdrawal takes before it revokes every grant, as a conclusion is written.
+                self._lock_for_auditor(user, package)
             sample = serializer.save(
                 selected_by=user, selected_at=timezone.now(),
                 selected_by_name=(user.get_full_name() or user.get_username())[:200], **extra)
@@ -682,6 +719,10 @@ class PackageSampleViewSet(viewsets.ModelViewSet):
             if touching_item and package.is_open:
                 lock_open(package)
                 serializer.instance = type(sample).objects.select_for_update().get(pk=sample.pk)
+            elif touching_result or touching_item:
+                # Sealed: only the issued auditor got here, and only while the package is not withdrawn.
+                self._lock_for_auditor(user, package)
+                serializer.instance = type(sample).objects.select_for_update().get(pk=sample.pk)
             serializer.save(**extra)
         if touching_result:
             record_package_event(self.request, package, "update",
@@ -702,6 +743,8 @@ class PackageSampleViewSet(viewsets.ModelViewSet):
         with transaction.atomic():
             if package.is_open:
                 lock_open(package)
+            else:
+                self._lock_for_auditor(user, package)
             instance.delete()
 
 
@@ -880,8 +923,16 @@ class PackageGrantViewSet(viewsets.ModelViewSet):
     def _issue_or_renew(serializer, package, recipient, fields):
         """One grant per (package, user): issuing again to the same person renews their row with the new expiry and
         clears a revocation, so access is neither lost for good after a revoke or expiry nor impossible to extend.
-        Returns ``(grant, renewed)``; two requests racing to issue the first grant end as an issue and a renewal."""
+        Returns ``(grant, renewed)``; two requests racing to issue the first grant end as an issue and a renewal.
+        Decided under the package's row lock, which a withdrawal takes before it revokes every grant: a withdrawal that
+        committed after the caller's check is read here, so no live grant lands on a withdrawn package. NO KEY: rows
+        that point at the package need not wait for an issue."""
         with transaction.atomic():
+            current = EvidencePackage.objects.select_for_update(no_key=True).get(pk=package.pk)
+            if current.status != EvidencePackage.Status.SEALED:
+                raise ValidationError({"detail": "Seal the audit package first, then issue it."
+                                       if current.status == EvidencePackage.Status.DRAFT
+                                       else "This package is withdrawn and can no longer be issued."})
             existing = PackageGrant.objects.select_for_update().filter(package=package, user=recipient).first()
             if existing is None:
                 try:
@@ -903,11 +954,13 @@ class PackageGrantViewSet(viewsets.ModelViewSet):
         """Revoke by marking the row; it is kept as the record of the grant."""
         if not access.can_assemble(self.request.user):
             raise PermissionDenied("Only framework managers can revoke an auditor's access. Ask an administrator.")
-        if instance.revoked_at is not None:
-            # A second revoke (stale tab, or after Withdraw) must not overwrite who revoked it, or log it twice.
+        # A second revoke (stale tab, or after Withdraw) must not overwrite who revoked it, or log it twice. Decided by
+        # the write itself: a revocation that committed after this row was read leaves nothing for it to match.
+        now = timezone.now()
+        revoked = PackageGrant.objects.filter(pk=instance.pk, revoked_at__isnull=True).update(
+            revoked_at=now, revoked_by=self.request.user)
+        if not revoked:
             raise ValidationError({"detail": "This access was already revoked."})
-        instance.revoked_at = timezone.now()
-        instance.revoked_by = self.request.user
-        instance.save(update_fields=["revoked_at", "revoked_by"])
+        instance.revoked_at, instance.revoked_by = now, self.request.user
         record_package_event(self.request, instance.package, "delete",
                              f"revoked {instance.username}'s access to package {instance.package_id}")

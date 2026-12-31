@@ -10,12 +10,12 @@ from rest_framework.response import Response
 from accounts.permissions import CanManageFrameworks
 
 from django.db import transaction
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.parsers import FormParser, MultiPartParser
 
 from compliance.models import Control
 from config.parsers import ObjectJSONParser
-from documents.serializers import person_name
+from documents.serializers import changes, person_name
 
 from . import matrix as matrix_lib
 from . import questionnaire as questionnaire_lib
@@ -77,10 +77,21 @@ class VendorViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         before = (serializer.instance.review_cadence, serializer.instance.last_reviewed)
         vendor = serializer.save()
-        # Only a change to the clock's inputs moves the clock: editing notes must not push a due review out.
-        if (vendor.review_cadence, vendor.last_reviewed) != before or not vendor.next_review_date:
-            vendor.compute_next_review()
-            vendor.save(update_fields=["next_review_date"])
+        moved = (vendor.review_cadence, vendor.last_reviewed) != before
+        if not moved and vendor.next_review_date:
+            return
+        with transaction.atomic():
+            # From the row as it stands, held: this request wrote only what it changed, so a cadence or review date
+            # another edit set meanwhile is part of the clock too.
+            row = Vendor.objects.select_for_update(no_key=True).filter(pk=vendor.pk).first()
+            if row is None:
+                raise NotFound()
+            # Only a change to the clock's inputs moves the clock: editing notes must not push a due review out.
+            if moved or not row.next_review_date:
+                row.compute_next_review()
+                row.save(update_fields=["next_review_date"])
+        for name in ("review_cadence", "last_reviewed", "next_review_date"):
+            setattr(vendor, name, getattr(row, name))
 
     @action(detail=True, methods=["post"])
     def mark_reviewed(self, request, pk=None):
@@ -334,7 +345,15 @@ class VendorAssessmentViewSet(viewsets.ModelViewSet):
         serializer.save(reviewed_by=self.request.user)
 
     def perform_update(self, serializer):
-        serializer.save(reviewed_by=self.request.user)
+        changed = changes(serializer.instance, serializer.validated_data)
+        with transaction.atomic():
+            # The date rules again on the row as it stands, held: the request writes only what it changes, so its
+            # dates meet the ones another edit wrote meanwhile, not the ones that were read.
+            row = VendorAssessment.objects.select_for_update(no_key=True).filter(pk=serializer.instance.pk).first()
+            if row is None:
+                raise NotFound()
+            serializer.check_dates(lambda field: changed[field] if field in changed else getattr(row, field))
+            serializer.save(reviewed_by=self.request.user)
 
 
 class QuestionnaireInviteViewSet(viewsets.ReadOnlyModelViewSet):

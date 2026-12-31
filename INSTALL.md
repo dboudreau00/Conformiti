@@ -359,8 +359,10 @@ pulls what it pushed and boots it before the run is allowed to pass.
    demo name stays, and where the demo was never loaded it deletes nothing and
    leaves the readiness history alone. A demo first seeded by an older release
    kept no such records, so its first retirement still goes by the demo's
-   names and by rows with no creator. A second run changes none of the rows
-   made since the first. The demo data is off by default.
+   names and by rows with no creator. If the demo accounts were deleted
+   first, the demo's access review is kept and reported. A second run
+   changes none of the rows made since the first. The demo data is off by
+   default.
 
    To have an account to sign in with from the first boot instead, put
    `DJANGO_SUPERUSER_USERNAME`, `DJANGO_SUPERUSER_PASSWORD` and

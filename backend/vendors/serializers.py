@@ -2,6 +2,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from accounts.tenancy import CurrentWorkspaceDefault
+from config.saving import save_changed
 from documents.serializers import PersonNameField
 
 from .models import (
@@ -50,13 +51,20 @@ class VendorAssessmentSerializer(serializers.ModelSerializer):
         return attrs[field] if field in attrs else getattr(self.instance, field, None)
 
     def validate(self, attrs):
-        start, end = self._merged(attrs, "period_start"), self._merged(attrs, "period_end")
+        self.check_dates(lambda field: self._merged(attrs, field))
+        return attrs
+
+    @staticmethod
+    def check_dates(value_of):
+        """The two date rules, on the values the row will hold (``value_of(field)``). Run again by the view on the row
+        as it stands under its lock, since an edit writes only what it changes: two edits of the two ends of a period
+        must not combine into one that ends before it starts."""
+        start, end = value_of("period_start"), value_of("period_end")
         if start and end and end < start:
             raise serializers.ValidationError({"period_end": "The period cannot end before it starts."})
-        issued, expires = self._merged(attrs, "issued_at"), self._merged(attrs, "expires_at")
+        issued, expires = value_of("issued_at"), value_of("expires_at")
         if issued and expires and expires < issued:
             raise serializers.ValidationError({"expires_at": "Cannot expire before it was issued."})
-        return attrs
 
     def validate_vendor(self, vendor):
         """An assessment cannot be re-pointed at another vendor: that would move a SOC report or its questionnaire."""
@@ -69,6 +77,12 @@ class VendorAssessmentSerializer(serializers.ModelSerializer):
             return validate_answers(value)
         except ValueError as exc:
             raise serializers.ValidationError(str(exc))
+
+    def update(self, instance, validated_data):
+        # Not the reminder stamp it read (bridge_reminded_at): one written by the morning scan meanwhile would be wiped,
+        # and the vendor chased again for the same lapse. The reviewer the view names is written even when it is the
+        # one that was read: whoever saved last is who reviewed it.
+        return save_changed(instance, validated_data, keep=("reviewed_by",))
 
     def validate_document(self, doc):
         """The document must be visible to the caller, or an assessment can name documents behind folder permissions."""
@@ -122,7 +136,9 @@ class VendorSerializer(serializers.ModelSerializer):
             "control_count", "open_risk_count", "matrix_layout", "created_by", "created_at", "updated_at",
             "workspace",
         ]
-        read_only_fields = ["created_by", "next_review_date", "matrix_layout"]
+        # last_reviewed is set by Mark reviewed only (VendorViewSet.mark_reviewed): typed in, it would record a review
+        # nobody marked and move the next review date with it.
+        read_only_fields = ["created_by", "last_reviewed", "next_review_date", "matrix_layout"]
 
     def get_assurance(self, obj):
         return obj.assurance()
@@ -150,6 +166,10 @@ class VendorSerializer(serializers.ModelSerializer):
         if value and not value.lower().startswith("https://"):
             raise serializers.ValidationError("Use an https:// address.")
         return value
+
+    def update(self, instance, validated_data):
+        # Not the review dates or the matrix layout it read: a review marked or a matrix imported meanwhile stays.
+        return save_changed(instance, validated_data)
 
 
 class VendorDetailSerializer(VendorSerializer):
@@ -183,3 +203,7 @@ class SharedResponsibilitySerializer(serializers.ModelSerializer):
             "updated_by_name", "updated_at",
         ]
         read_only_fields = ["source"]
+
+    def update(self, instance, validated_data):
+        # No route writes through this serializer today; if one does, it saves only what the request changes.
+        return save_changed(instance, validated_data)

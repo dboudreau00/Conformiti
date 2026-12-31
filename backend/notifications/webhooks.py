@@ -170,8 +170,11 @@ def _record(event, channel, ok, code=None, error=""):
     from .models import WebhookDelivery
 
     try:
-        WebhookDelivery.objects.create(event=event[:40], channel=channel[:10], ok=ok,
-                                       response_code=code, error=str(error)[:200])
+        # A savepoint of its own: a synchronous post can run inside the caller's transaction, which a failed insert
+        # caught here must not leave unable to commit.
+        with transaction.atomic():
+            WebhookDelivery.objects.create(event=event[:40], channel=channel[:10], ok=ok,
+                                           response_code=code, error=str(error)[:200])
     except Exception:  # pragma: no cover - bookkeeping must never raise
         logger.exception("Failed to record a webhook delivery")
 

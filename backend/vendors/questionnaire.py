@@ -9,8 +9,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from accounts import tenancy
+from audit.events import write_entry
 from audit.middleware import _client_ip
-from audit.models import AuditLog
 from notifications.wording import count_of
 
 from .models import DEFAULT_QUESTIONNAIRE, QuestionnaireInvite, Vendor, VendorAssessment
@@ -99,7 +99,9 @@ def find(token):
 
 def _audit(request, invite, action, detail):
     try:
-        AuditLog.objects.create(
+        # In a savepoint of its own (write_entry): a failed insert caught here must not leave a surrounding transaction
+        # unable to commit.
+        write_entry(
             user=(request.user if request is not None and getattr(request, "user", None)
                   and request.user.is_authenticated else None),
             action=action, object_type="vendor-questionnaire", object_id=str(invite.pk),
@@ -122,7 +124,8 @@ def create_invite(vendor, request, email, days=None, message=""):
         raise QuestionnaireError("days", "Days must be a whole number.")
     if days < 1 or days > QuestionnaireInvite.MAX_DAYS:
         raise QuestionnaireError("days", f"Give the vendor between 1 and {QuestionnaireInvite.MAX_DAYS} days.")
-    email = (email or "").strip()
+    # Text only: a number or a list sent as the address has no strip(), and answered 500.
+    email = email.strip() if isinstance(email, str) else ""
     if not email or "@" not in email:
         raise QuestionnaireError("email", "Say who at the vendor should receive the questionnaire.")
     token = secrets.token_urlsafe(32)
@@ -317,6 +320,8 @@ def _notify_returned(invite, assessment, answered):
         "vendor": vendor, "invite": invite, "assessment": assessment, "answered": answered,
         "total": len(DEFAULT_QUESTIONNAIRE),
         "owner_name": person_name(vendor.owner) or "team",
+        # The outcome is recorded by framework managers only: an owner without that is told who records it.
+        "owner_records": vendor.owner is None or vendor.owner.can_manage_frameworks,
         "noes": sum(1 for a in assessment.answers.values() if a.get("answer") == "no"),
     }
     try:

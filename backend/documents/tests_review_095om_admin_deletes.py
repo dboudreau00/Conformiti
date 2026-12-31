@@ -97,8 +97,11 @@ class AdminLateSealTests(AdminDeleteBase):
 
         return mock.patch.object(admin_class, "log_deletions", seal_then_log)
 
-    def assert_refused(self, r):
-        self.assertEqual(r.status_code, 403)
+    def assert_refused(self, r, admin_class):
+        # Phase B (B-K2): an admin page with the reason as a message, not a bare 403 page; not a redirect, which the
+        # audit trail would record as a delete (checked below).
+        self.assertContains(r, admin_class.refused, status_code=409)
+        self.assertContains(r, "Nothing was deleted", status_code=409)
         self.assertTrue(Document.objects.filter(pk=self.extra.pk).exists())
         self.assertEqual(PackageEvidence.objects.get(document_name="Access review Q3").document_id, self.extra.pk)
         self.assertFalse(LogEntry.objects.filter(action_flag=DELETION).exists())
@@ -106,14 +109,14 @@ class AdminLateSealTests(AdminDeleteBase):
 
     def test_the_document_delete_is_refused(self):
         with self.sealing_first(DocumentAdmin):
-            self.assert_refused(self.delete_one("document", self.extra))
+            self.assert_refused(self.delete_one("document", self.extra), DocumentAdmin)
 
     def test_the_folder_delete_is_refused(self):
         with self.sealing_first(FolderAdmin):
-            self.assert_refused(self.delete_one("folder", self.shelf))
+            self.assert_refused(self.delete_one("folder", self.shelf), FolderAdmin)
         self.assertTrue(Folder.objects.filter(pk=self.shelf.pk).exists())
 
     def test_the_bulk_delete_is_refused_with_its_log_entries(self):
         with self.sealing_first(DocumentAdmin):
-            self.assert_refused(self.delete_selected("document", [self.loose, self.extra]))
+            self.assert_refused(self.delete_selected("document", [self.loose, self.extra]), DocumentAdmin)
         self.assertTrue(Document.objects.filter(pk=self.loose.pk).exists())

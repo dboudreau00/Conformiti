@@ -37,8 +37,9 @@ does not test those limits. It uses the header transport unless
 set `$env:E2E_TRANSPORT = "cookie"` first) runs it the way a default
 installation signs in, and CI runs both.
 
-Everything runs in Chromium. Firefox runs one spec as well, `tests/date-input.spec.js`:
-it empties a part-typed date that Chromium keeps, so the date fields are tested in both.
+Everything runs in Chromium. Firefox runs the two date specs as well, `tests/date-input.spec.js`
+and `tests/date-input-layout.spec.js`: it empties a part-typed date that Chromium keeps, so the
+date fields are tested in both.
 
 Prerequisites: the repo-root `.venv` (created by `install.sh` / `install.ps1`)
 and `frontend/node_modules`.

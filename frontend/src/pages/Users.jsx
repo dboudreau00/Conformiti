@@ -131,9 +131,9 @@ export default function Users({ me }) {
   function loadRoles() {
     setRolesLoading(true);
     setRolesErr(null);
-    return api
-      .get("/roles/")
-      .then((r) => setRoles(r.data.results || r.data))
+    // Every page: the API pages roles like any list, and a role past the first page could not be given to anyone.
+    return fetchAll("/roles/")
+      .then(setRoles)
       .catch((e) => {
         if (e?.response?.status !== 403) setRolesErr({ reason: loadFailReason(e) });
       })

@@ -487,7 +487,7 @@ jobs:
           path: ~/.cache/ms-playwright
           # The key names the browsers: a cache saved with Chromium alone would still hit, with no Firefox in it.
           key: playwright-${{ runner.os }}-${{ steps.pw.outputs.v }}-chromium-firefox
-      # Firefox runs date-input.spec.js only (see playwright.config.js).
+      # Firefox runs the two date specs only (see playwright.config.js).
       - run: npx playwright install --with-deps chromium firefox
         working-directory: e2e
         if: steps.browsers.outputs.cache-hit != 'true'

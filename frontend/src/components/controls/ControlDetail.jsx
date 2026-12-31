@@ -40,7 +40,14 @@ export function ControlDetail({
   const [searchError, setSearchError] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [saving, setSaving] = useState(false);
+  // No field is held for another field's save, as on the risk form: the saves go one at a time in the order asked, and
+  // a field disabled by the save that leaving another field started lost the click and the focus between the press and
+  // its release. The test date and the interval are held only while their own save runs, so a reply never lands on
+  // what was typed after it was sent; a choice in a select shows until its own save ends.
+  const [dateSaving, setDateSaving] = useState(false);
+  const [intervalSaving, setIntervalSaving] = useState(false);
+  const [chosen, setChosen] = useState({});
+  const saves = useRef(Promise.resolve());
   const [notice, setNotice] = useState(null);
   const [viewing, setViewing] = useState(null);
   const { ask, confirmDialog } = useConfirm();
@@ -148,25 +155,51 @@ export function ControlDetail({
     setSelDocs((sel) => (sel.some((d) => d.id === doc.id) ? sel.filter((d) => d.id !== doc.id) : [...sel, doc]));
   }
 
-  // Resolves to whether the change was saved: the date field puts the saved date back when it was not.
-  async function patch(field, value) {
-    setSaving(true);
+  // Resolves to whether the change was saved: the date field puts the saved date back when it was not. A failure stays
+  // on screen when a later save in the same run succeeds.
+  function patch(field, value) {
     setNotice(null);
+    const turn = saves.current.then(async () => {
+      try {
+        await onPatch(id, { [field]: value });
+        loadReadiness();
+        const ok = {
+          status: "Status updated.",
+          owner: "Owner updated.",
+          last_tested_on: "Test date recorded.",
+          test_interval_days: "Test interval updated.",
+        }[field] || "Changes saved.";
+        setNotice((n) => (n?.err ? n : { ok }));
+        return true;
+      } catch (e) {
+        setNotice({ err: errorText(e) });
+        return false;
+      }
+    });
+    saves.current = turn;
+    return turn;
+  }
+
+  const valueOf = (field) => (field in chosen ? chosen[field] : control[field]);
+  function choose(field, value) {
+    setChosen((c) => ({ ...c, [field]: value }));
+    patch(field, value).finally(() => {
+      setChosen((c) => {
+        if (c[field] !== value) return c;
+        const rest = { ...c };
+        delete rest[field];
+        return rest;
+      });
+    });
+  }
+
+  // Held while a save of its own runs: `hold` is that field's flag.
+  async function patchHeld(hold, field, value) {
+    hold(true);
     try {
-      await onPatch(id, { [field]: value });
-      loadReadiness();
-      setNotice({ ok: {
-        status: "Status updated.",
-        owner: "Owner updated.",
-        last_tested_on: "Test date recorded.",
-        test_interval_days: "Test interval updated.",
-      }[field] || "Changes saved." });
-      return true;
-    } catch (e) {
-      setNotice({ err: errorText(e) });
-      return false;
+      return await patch(field, value);
     } finally {
-      setSaving(false);
+      hold(false);
     }
   }
 
@@ -254,9 +287,8 @@ export function ControlDetail({
                 <select
                   id={`control-status-${id}`}
                   className="input input-sm"
-                  value={control.status}
-                  disabled={saving}
-                  onChange={(e) => patch("status", e.target.value)}
+                  value={valueOf("status")}
+                  onChange={(e) => choose("status", e.target.value)}
                 >
                   {STATUS_KEYS.map((k) => (
                     <option key={k} value={k}>{CONTROL_STATUS[k].label}</option>
@@ -277,9 +309,8 @@ export function ControlDetail({
                 <select
                   id={`control-owner-${id}`}
                   className="input input-sm"
-                  value={control.owner ?? ""}
-                  disabled={saving}
-                  onChange={(e) => patch("owner", e.target.value === "" ? null : Number(e.target.value))}
+                  value={valueOf("owner") ?? ""}
+                  onChange={(e) => choose("owner", e.target.value === "" ? null : Number(e.target.value))}
                 >
                   <option value="">Unassigned</option>
                   {/* Only active people are listed, so a deactivated owner keeps their own option and the select stays true. */}
@@ -313,8 +344,8 @@ export function ControlDetail({
                     className="input input-sm"
                     value={control.last_tested_on}
                     max={localDay()}
-                    disabled={saving}
-                    onCommit={(day) => patch("last_tested_on", day)}
+                    disabled={dateSaving}
+                    onCommit={(day) => patchHeld(setDateSaving, "last_tested_on", day)}
                   />
                 </>
               ) : (
@@ -338,7 +369,7 @@ export function ControlDetail({
                     className="input input-sm"
                     value={interval}
                     placeholder="365"
-                    disabled={saving}
+                    disabled={intervalSaving}
                     onBlur={() => {
                       const raw = String(interval).trim();
                       const next = raw === "" ? null : Number(raw);
@@ -347,7 +378,7 @@ export function ControlDetail({
                         setNotice({ err: "A test interval is between 1 and 3650 days." });
                         return;
                       }
-                      if (next !== (control.test_interval_days ?? null)) patch("test_interval_days", next);
+                      if (next !== (control.test_interval_days ?? null)) patchHeld(setIntervalSaving, "test_interval_days", next);
                     }}
                     onChange={(e) => setIntervalDraft(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}

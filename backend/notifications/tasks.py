@@ -110,6 +110,8 @@ def _notify_bridge(vendor, report):
     context = {
         "vendor": vendor, "report": report,
         "owner_name": person_name(vendor.owner) or "team",
+        # A report is filed by framework managers only: an owner without that is told who files the letter.
+        "owner_records": vendor.owner is None or vendor.owner.can_manage_frameworks,
         "lapsed_on": report.expires_at,
         "days": (timezone.localdate() - report.expires_at).days,
     }
@@ -175,14 +177,13 @@ def _notify_pbc(req, days, overdue, window=None, to_assignee=True):
 def run_pbc_scan(dry_run=False):
     """Email each auditor request once per lead-time window (REVIEW_ALERT_LEAD_DAYS) and once when overdue; a line the
     auditor is sitting on is skipped. Returns the count."""
-    from attestations.models import EvidencePackage, PbcRequest
+    from attestations.actionable import actionable_q
+    from attestations.models import PbcRequest
 
     today = timezone.localdate()
     leads = settings.REVIEW_ALERT_LEAD_DAYS
     notified = 0
-    qs = PbcRequest.objects.filter(
-        status__in=PbcRequest.ACTIONABLE, due_date__isnull=False,
-    ).exclude(package__status=EvidencePackage.Status.WITHDRAWN).select_related("assignee", "package")
+    qs = PbcRequest.objects.filter(actionable_q(), due_date__isnull=False).select_related("assignee", "package")
     for req in qs:
         days = (req.due_date - today).days
         before = list(req.reminders_sent or [])
@@ -204,9 +205,9 @@ def run_pbc_scan(dry_run=False):
         if dry_run:
             continue
         # Claim before sending, as in run_review_scan: the conditional UPDATE stops two concurrent runs sending twice,
-        # and a line answered or given a new date since it was read is left alone.
+        # and a line answered, given a new date or withdrawn with its package since it was read is left alone.
         claimed = PbcRequest.objects.filter(
-            pk=req.pk, reminders_sent=before, due_date=req.due_date, status__in=PbcRequest.ACTIONABLE,
+            actionable_q(), pk=req.pk, reminders_sent=before, due_date=req.due_date,
         ).update(reminders_sent=sent)
         if not claimed:
             continue
@@ -341,7 +342,8 @@ def send_digests():
 def post_daily_summary(today=None):
     """Post the workspace's outstanding counts (overdue documents, risks and auditor requests; quarantined files) to the
     chat channels; returns [] without posting when nothing is outstanding."""
-    from attestations.models import EvidencePackage, PbcRequest
+    from attestations.actionable import actionable_q
+    from attestations.models import PbcRequest
     from documents import monitor
     from governance.models import Risk
     from . import webhooks
@@ -350,8 +352,7 @@ def post_daily_summary(today=None):
     docs = Document.objects.filter(next_review_date__lt=today).count()
     risks = Risk.objects.filter(status__in=[Risk.Status.OPEN, Risk.Status.MITIGATING],
                                 due_date__lt=today).count()
-    pbc = PbcRequest.objects.filter(status__in=PbcRequest.ACTIONABLE, due_date__lt=today).exclude(
-        package__status=EvidencePackage.Status.WITHDRAWN).count()
+    pbc = PbcRequest.objects.filter(actionable_q(), due_date__lt=today).count()
     held = monitor.quarantined().count()
     if not (docs or risks or pbc or held):
         return []

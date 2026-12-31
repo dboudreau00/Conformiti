@@ -483,6 +483,7 @@ class AdminDeleteAgainstSealTests(TwoConnectionBase):
         from django.contrib.admin.models import DELETION, LogEntry
         from django.test import Client
 
+        from audit.models import AuditLog
         from documents.admin import DocumentAdmin
 
         admin = make_user("ada", make_roles()["Administrator"], superuser=True)
@@ -503,6 +504,8 @@ class AdminDeleteAgainstSealTests(TwoConnectionBase):
             hold.release()
             refused = delete.outcome()
         self.assertEqual(sealed.status_code, 200, sealed.data)
-        self.assertEqual(refused.status_code, 403)
+        # Phase B (B-K2): an admin page with the reason as a message, not a bare 403.
+        self.assertContains(refused, DocumentAdmin.refused, status_code=409)
+        self.assertFalse(AuditLog.objects.filter(action="delete", object_type__startswith="admin:").exists())
         self.assertFalse(LogEntry.objects.filter(action_flag=DELETION).exists())
         self.assert_sealed_bytes_intact()

@@ -9,6 +9,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from accounts.permissions import CanManageFrameworks
+from config.saving import save_changed
 
 from .models import Control, Responsibility
 
@@ -52,6 +53,11 @@ class ResponsibilitySerializer(serializers.ModelSerializer):
             raise ValidationError({"party": "Choose a person or a vendor, not both."})
         self.check_single_accountable(attrs)
         return attrs
+
+    def update(self, instance, validated_data):
+        # Only what this request changes: a whole save writes every other field back as this copy read it, undoing a
+        # note or a party another person saved in between.
+        return save_changed(instance, validated_data)
 
     def check_single_accountable(self, attrs):
         control = attrs.get("control") or getattr(self.instance, "control", None)

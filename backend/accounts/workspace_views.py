@@ -5,7 +5,7 @@ from django.db import transaction
 from django.utils.text import slugify
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -112,13 +112,20 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         serializer.validated_data.pop("with_frameworks", None)
-        instance = serializer.instance
-        if serializer.validated_data.get("is_active") is False:
-            if instance.pk == tenancy.current_id():
-                raise PermissionDenied("Switch to another workspace before archiving this one.")
-            if instance.slug == tenancy.DEFAULT_SLUG:
-                raise PermissionDenied("The Default workspace cannot be archived.")
-        serializer.save()
+        with transaction.atomic():
+            # The workspace as it stands now, held until this edit commits: two edits take turns, and each saves from
+            # what the other left rather than the copy read before, which would undo an archive or put back a webhook
+            # just removed. NO KEY: every organisation-owned row names this one, and its writes need not wait.
+            instance = Workspace.objects.select_for_update(no_key=True).filter(pk=serializer.instance.pk).first()
+            if instance is None:
+                raise NotFound()
+            if serializer.validated_data.get("is_active") is False:
+                if instance.pk == tenancy.current_id():
+                    raise PermissionDenied("Switch to another workspace before archiving this one.")
+                if instance.slug == tenancy.DEFAULT_SLUG:
+                    raise PermissionDenied("The Default workspace cannot be archived.")
+            serializer.instance = instance
+            serializer.save()
 
     @action(detail=False, methods=["get"])
     def current(self, request):

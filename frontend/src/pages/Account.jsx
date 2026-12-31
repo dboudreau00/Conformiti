@@ -1148,6 +1148,9 @@ function WorkspacesBlock({ me }) {
   useEffect(() => { load(); }, [superuser]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function switchTo(slug) {
+    // Back would bring this page out of the browser's back/forward cache as it was, naming the workspace just left while
+    // every request goes to the new one: a page brought back that way is loaded again.
+    window.addEventListener("pageshow", (event) => { if (event.persisted) window.location.reload(); }, { once: true });
     // Always send the slug: blanking it for "default" leaves a superuser whose own workspace differs in the one they were in.
     chooseWorkspace(slug);
     window.location.assign("/");
