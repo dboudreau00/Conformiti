@@ -11,6 +11,70 @@ says what changed and what to expect on upgrade.
 
 ---
 
+## [0.9.5om], 2026-12-30
+
+What an outside release review of 0.9.5ol and a full code review after it found, closed (REVIEWS.md, 0.9.5om review). No migration. Conformiti Pro and Enterprise installations move to 1.9.9b together with this core.
+
+**On upgrade.**
+- No migration.
+- Rebuild (`docker compose up -d --build`) or pull the new images. The README's Upgrading section has the full sequence.
+- Conformiti Pro and Enterprise: upgrade to 1.9.9b in the same change window. 1.9.9a on this core scores a vendor awaiting review 25 points lower than one with nothing on file, still emails a vendor whose answers wait for review when it also holds a lapsed or expiring report, and counts those answers as current in the board report.
+- Vendors: ratings can rise. Record an outcome on each questionnaire awaiting review, or remove a stale one.
+- Notifications: calendar events, high risks, expiring reports, vendors without assurance, onboarding notices for critical and high vendors, lapsed bridge letters, answers awaiting an auditor and every digest come back once, and ones you had read show as unread.
+- If documents or folders were deleted while packages were being sealed, open those packages and check the integrity result. This release does not repair a package that has already lost a pin; restore the file from a backup.
+- An API client that completes access reviews must now send `decisions`.
+
+**Security.**
+- A document or folder deleted while an audit package was being sealed could leave the sealed package without a pinned file. Sealing and every delete now wait for each other: if the seal commits first the delete is refused, and if the delete commits first the seal is refused until the missing evidence is unpinned.
+- Changing a user or a role while another change to it was in progress could undo that change: switch a deactivated account back on, restore a role or capability just removed, bring back a password just reset, or remove the last administrator. This covered the Users page, the API, a person's own profile and the Django admin's user, role and password pages. Each now decides from the record as it is and writes only what it changes.
+- The Django admin's user and role pages now follow the same last-administrator rule as the API: saving, deleting or bulk-deleting a user, and unticking user management on a role, making it an auditor role or deleting it, can no longer leave a workspace without an active administrator, including by moving the last administrator to an auditor role. The admin shows an error message and saves nothing.
+- Retiring a demo account left its sessions working again after `bootstrap_demo --force` revived it. Retiring now ends them, and a revived account gets a new password.
+- Two internal ways of reading or bulk-updating organisation records did not apply the workspace filter. Both do now.
+- On the Django admin's Jira page, moving the address to another host now clears the saved token and turns the connection off.
+
+**Fixed.**
+- A date with a part removed or typed only in part was saved as a cleared date, and Firefox emptied such a field when the focus moved. It is never sent now. Fields that save on their own keep what was typed with the reason, Escape puts the saved date back, forms do not submit until the date is whole, and a date the server refuses shows the saved one again.
+- Dismissed notifications took places in the bell, so with 40 dismissed the next alert never showed. They are left out before the list is cut, and opening the bell marks read only what it showed.
+- Dismissing a notice on an old screen could hide the newer one that had replaced it. The stale dismissal is refused and the bell reloads.
+- A dismissed notice returns when it next applies with a new date or state. Digests stay dismissed while they only shrink, and one dismissed in a workspace is unaffected in another. The tray shows each notice's whole detail.
+- A request on a withdrawn audit package was still counted as open or overdue and listed among your own. It keeps its status as history and is no longer work.
+- The readiness trend called any change "this month". It names the months compared when they are not last month and this month, says "Unchanged" for zero, and no longer measures a month with no applicable controls.
+- Editing a document, folder, folder grant, form template, meeting series or minutes, champion group or member, risk, vendor, assessment, control, framework, calendar event, responsibility entry, workspace or the Jira settings could undo a change saved in between, such as a new version, a quarantine, a move or a completion. Only what the request changes is written, and a field sent back as it was read is no change.
+- A save of a record deleted meanwhile says it was not found, and a save that could not be committed answers a conflict instead of reporting success.
+- A move or delete into a folder that was being deleted, two folder moves that would pass the depth limit together, and a move that would close a loop are refused.
+- Issuing a package while it was being withdrawn, attaching to an auditor request while it was being accepted, and an auditor's conclusions and samples on a package being withdrawn could each land after the other change. Revoking a grant twice keeps the first revocation.
+- Changing a package while a framework, category or control it names was being removed could answer a server error and leave a half-written package.
+- A failed audit or webhook entry could roll back the change it recorded on PostgreSQL.
+- `rotate_field_keys` could overwrite a secret saved while it ran with the old one.
+- `remove_demo_data` keeps sample documents that your own sealed or withdrawn packages hold, and says how many. It removes the demo's access review even after the demo accounts are deleted, and keeps and reports what it cannot show is the demo's.
+- Replacing a meeting minutes file clears the quarantine the old file earned. A pin made without a note no longer seals the word "None".
+- A notice or email told a vendor owner who is not a framework manager to record an outcome or resend. It now says who can.
+- Server errors on an oversized id in a list filter, unusual values from Jira, a non-text document name or questionnaire address, and deeply nested JSON are now plain answers.
+- On SQLite, a delete or move waits for a busy database instead of failing at once.
+- A save that finished after you had moved on could show the earlier vendor, meeting series, package or risk under the new one's name, or take you back to it. Editing a vendor sends only the fields you changed.
+- On the risk and control pages, moving to another field while one saves no longer loses the click or the text, and saves happen in the order made.
+- After a delete in a confirmation dialog the focus moves to the next item. A folder delete the server refuses keeps the dialog open and says why. Roles past the first 50 can be assigned. After switching workspace, Back shows the page for the new workspace.
+- The framework list, sign-out and starting an access review use far fewer database queries.
+
+**Changed.**
+- Only a reviewed answer counts as vendor assurance. A questionnaire with no recorded outcome, returned through the vendor's link or filed by hand, counts neither as current nor as expired, whatever its date. A vendor with nothing reviewed on file reads *Awaiting review* and is rated as one with no assurance, so its risk rating can rise.
+- The vendor's Assurance tab lists every questionnaire awaiting review, with its answers and the three outcomes.
+- A vendor's *Last reviewed* date is set only by *Mark reviewed*.
+- A critical or high vendor whose only assessment is unreviewed answers raises "No current assurance", and a questionnaire filed with no result raises its own review notice.
+- Completing an access review is refused if a decision changed since the page was loaded. Nothing is revoked, and the page shows the decisions on record.
+
+**API.**
+- `POST /api/access-reviews/{id}/complete/` requires `decisions`: each row's id and the decision shown (`keep`, `modify`, `revoke` or `pending`). Without it the answer is 400. A decision that has changed answers 409 `decisions_changed` with the rows.
+- Each item of `GET /api/notifications/` has an `id` naming its occurrence. `POST /api/notifications/dismiss/` takes `{"id"}` and answers 404 for a notice that has moved on. The old `{"key"}` is read as an id. `POST /api/notifications/mark-read/` takes optional `ids` and answers the number still unread.
+- A vendor's `assurance.posture` may be `awaiting_review`; `unread` counts the answers waiting, which no longer count as `current` or `expired`. The vendor summary has the new posture and leaves those answers out of `assessments_expiring_60d`. `vendors.csv` gains a last column, *Awaiting review*. `last_reviewed` is ignored on create and update.
+- `DELETE` of a document or folder answers 409 when a seal that holds its evidence commits during the delete.
+- An edit answers 404 for a record deleted meanwhile and 409 `conflict` when it cannot be committed.
+- Auditor request writes on a sealed package wait for a withdrawal in progress and are then refused. Package writes naming a removed framework, category or control answer 409. The comparison with a predecessor is refused before it is built when the caller cannot read the predecessor.
+- The request summary gains `closed`, for open and returned lines on a withdrawn package; `?mine=1` leaves those lines out.
+- The readiness summary gains `delta_from`, `delta_to`, `score_delta_from`, `score_delta_to` and `current_month`.
+- A lone surrogate in a JSON body is removed instead of refused, and an over-nested body answers 400 `bad_body`.
+- A list filter with a fraction or an impossible id gives an empty page. The bulk evidence link refuses a control id that is not a whole number. The framework list sorts by `name`, `key` or `version` only.
+
 ## [0.9.5ol], 2026-12-24
 
 What a source review of 0.9.5ok found, closed (REVIEWS.md, 0.9.5ol review): four reviewers read the whole product and reported 76 defects, two of them high. 65 are fixed, nine fixed in part and two left as they are, each with the reasoning in REVIEWS.md. One migration.
