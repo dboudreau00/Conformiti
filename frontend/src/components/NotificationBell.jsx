@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { BellIcon, XIcon } from "lucide-react";
@@ -15,21 +15,28 @@ const SEV_WORD = { critical: "Critical", high: "High", medium: "Medium", low: "L
 export default function NotificationBell() {
   const nav = useNavigate();
   const [items, setItems] = useState([]);
+  // The server counts the unread notices on the page it sends, the same page opening the tray marks read.
   const [unread, setUnread] = useState(0);
   const shown = unread > 99 ? "99+" : String(unread);
   const [open, setOpen] = useState(false);
   // The bell itself stays quiet when a poll fails; the open tray says so, instead of passing for an empty list.
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
+  // Bumped by every load, dismissal and mark-read: an answer to an older request would put back a dismissed row or
+  // an unread mark. Dismissals still on their way hold every answer back until the last one has landed.
+  const seq = useRef(0);
+  const dismissing = useRef(0);
 
   async function load() {
+    const mine = ++seq.current;
     try {
       const { data } = await api.get("/notifications/");
+      if (mine !== seq.current || dismissing.current > 0) return;
       setItems(data.results);
       setUnread(data.unread);
       setFailed(false);
     } catch {
-      setFailed(true);
+      if (mine === seq.current) setFailed(true);
     } finally {
       setLoaded(true);
     }
@@ -50,17 +57,29 @@ export default function NotificationBell() {
   async function onOpenChange(next) {
     setOpen(next);
     if (next && unread > 0) {
+      // Names the occurrences on screen: a notice that arrived since the last poll stays unread, and is fetched now.
+      const ids = items.map((i) => i.id);
+      seq.current += 1;
       setUnread(0);
       setItems((cur) => cur.map((i) => ({ ...i, read: true })));
-      try { await api.post("/notifications/mark-read/"); } catch { /* ignore */ }
+      try {
+        const { data } = await api.post("/notifications/mark-read/", { ids });
+        if (data.unread > 0) load();
+      } catch { /* ignore */ }
     }
   }
 
-  async function dismiss(e, key) {
+  async function dismiss(e, id) {
     e.stopPropagation();
-    setItems((cur) => cur.filter((i) => i.key !== key));
-    // A refused dismissal comes back on the next poll; ask now so the row does not look dismissed for a minute.
-    try { await api.post("/notifications/dismiss/", { key }); } catch { load(); }
+    seq.current += 1;
+    dismissing.current += 1;
+    setItems((cur) => cur.filter((i) => i.id !== id));
+    // Names the occurrence on screen, so a newer one (a moved due date, another outage) is never dismissed unseen;
+    // the server refuses a row that has moved on. Either way the tray reloads once the last dismissal lands: a refused
+    // row comes back as it now stands, and the notice that takes a freed place shows at once.
+    try { await api.post("/notifications/dismiss/", { id }); } catch { /* reloaded below */ }
+    dismissing.current -= 1;
+    if (dismissing.current === 0) load();
   }
 
   function go(item) {
@@ -108,7 +127,7 @@ export default function NotificationBell() {
         ) : (
           items.map((i, idx) => (
             <motion.li
-              key={i.key}
+              key={i.id}
               initial={{ opacity: 0, x: 6 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1], delay: 0.03 * idx }}
@@ -126,7 +145,7 @@ export default function NotificationBell() {
               </button>
               <button
                 type="button"
-                onClick={(e) => dismiss(e, i.key)}
+                onClick={(e) => dismiss(e, i.id)}
                 aria-label={`Dismiss: ${i.title}`}
                 className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 ease-out hover:bg-surface-2 hover:text-ink"
               >

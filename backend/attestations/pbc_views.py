@@ -21,6 +21,7 @@ from notifications import webhooks
 from notifications.wording import count_of
 
 from . import access
+from .actionable import live_package_q
 import django_filters as filters
 
 from config.personfilters import IdFilterSet, person
@@ -80,7 +81,9 @@ class PbcRequestViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         qs = access.readable_pbc_requests(self.request.user)
         if self.request.query_params.get("mine") in ("1", "true"):
-            qs = qs.filter(assignee=self.request.user)
+            # The caller's work list: a withdrawn package's lines are history, not work, so they leave it as they
+            # leave the bell (review 2026-12-27, R5). Each stays readable by its id and on the package's own list.
+            qs = qs.filter(live_package_q(), assignee=self.request.user)
         return qs.select_related("package", "assignee", "package_control").prefetch_related("items")
 
     def _locked(self):

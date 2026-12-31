@@ -237,15 +237,20 @@ class EvidencePackageViewSet(viewsets.ModelViewSet):
                 "It is the statement the auditor relies on."
             )})
         with transaction.atomic():
-            # Held from here: a concurrent pin waits rather than landing between the drift check and the manifest.
+            # Held from here, first in the order ``locking`` describes: a concurrent pin waits rather than landing between
+            # the drift check and the manifest, and a delete of pinned evidence waits to read this package's state.
             package = lock_open(package)
             if not package.controls.exists():
                 raise ValidationError({"detail": "Add at least one control before sealing."})
 
             drifted = verify_pins(package)
             if drifted:
+                # A deleted document leaves its pin with nothing to refresh from.
+                deleted = PackageEvidence.objects.filter(
+                    package_control__package=package, document__isnull=True).exists()
                 return Response(
-                    {"detail": "Some pinned evidence no longer matches what was pinned. "
+                    {"detail": "Some pinned evidence has been deleted. Unpin it, then seal." if deleted else
+                               "Some pinned evidence no longer matches what was pinned. "
                                "Refresh or unpin it, then seal.",
                      "drifted": drifted},
                     status=status.HTTP_400_BAD_REQUEST,

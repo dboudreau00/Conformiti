@@ -11,7 +11,7 @@ import { ShowMore } from "../components/ui/ShowMore.jsx";
 import { StatCard } from "../components/ui/StatCard.jsx";
 import { loadFailReason } from "../utils/a11y.js";
 import { cn } from "../utils/cn.js";
-import { CONTROL_STATUS, DOC_STATUS, TONE_TEXT, dueWords, monthDelta } from "../utils/tone.js";
+import { CONTROL_STATUS, DOC_STATUS, TONE_TEXT, dueWords, readinessChange } from "../utils/tone.js";
 
 // Organisation-wide, except documents: the server already filters those to the folders the caller may see.
 const SUMMARY_URL = "/analytics/summary/";
@@ -123,7 +123,6 @@ export default function Analytics({ me }) {
   const applicable = controls.applicable ?? Math.max(0, controlTotal - (cs.not_applicable || 0));
   const implemented = readiness.implemented ?? cs.implemented ?? 0;
   const readinessPct = readiness.pct ?? pctOf(implemented, applicable);
-  const delta = readiness.delta_pts;
 
   // Worst first. A framework with nothing applicable has no readiness (the API's pct of 0 there means nothing to
   // measure), so it sorts last instead of topping the list.
@@ -141,7 +140,8 @@ export default function Analytics({ me }) {
   const bars = timeline.map((t) => ({ label: t.label, value: t.count || 0 }));
   const liveRisks = risks.total_live || 0;
   const overdueTotal = revs.overdue || 0;
-  const deltaBadge = delta != null ? monthDelta(delta) : null;
+  // The card shows the share implemented, so its change is that measure's, named by the months it compares.
+  const deltaBadge = readinessChange(readiness, "share");
 
   return (
     <PanelTransition>

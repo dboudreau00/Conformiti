@@ -297,7 +297,7 @@ def submit(invite, answers, respondent_name, respondent_title="", request=None):
         "assessment for review.",
         facts=[("Vendor tier", invite.vendor.get_tier_display()),
                ("Answered 'No'", sum(1 for a in clean.values() if a.get("answer") == "no"))],
-        path=f"/vendors?vendor={invite.vendor_id}&tab=questionnaire", severity="medium")
+        path=f"/vendors?vendor={invite.vendor_id}&tab=assessments", severity="medium")
     return assessment
 
 

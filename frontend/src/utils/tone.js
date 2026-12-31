@@ -106,11 +106,54 @@ export function dueWords(days) {
   return days === 0 ? "today" : `in ${span}`;
 }
 
-/** The month-on-month change in readiness points, as the tone and words every screen shows for it. */
-export function monthDelta(delta) {
-  if (delta > 0) return { tone: "success", text: `+${delta} pts this month` };
-  if (delta < 0) return { tone: "danger", text: `${delta} pts this month` };
-  return { tone: "muted", text: "No change this month" };
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+  "November", "December"];
+
+// "2026-10" -> a month count, so December to January is one month apart; null for anything else.
+function monthIndex(key) {
+  const m = /^(\d{4})-(\d{2})$/.exec(typeof key === "string" ? key : "");
+  if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) return null;
+  return Number(m[1]) * 12 + Number(m[2]) - 1;
+}
+
+function monthName(index, current) {
+  const year = Math.floor(index / 12);
+  const name = MONTH_NAMES[index % 12];
+  return year === Math.floor(current / 12) ? name : `${name} ${year}`;
+}
+
+/** The span a change between two snapshot months covers, in words: "this month" only from last month to this one,
+ * "since October" from an older month to this one, "from September to October" when the latest is not this month
+ * (history has gaps: a month without a snapshot is skipped, never counted as zero). null when a month is missing or
+ * out of order, so no change is claimed that cannot be named. Months are "YYYY-MM", as the trend API sends them. */
+export function changeSpan(from, to, current) {
+  const f = monthIndex(from);
+  const t = monthIndex(to);
+  const c = monthIndex(current);
+  if (f === null || t === null || c === null || f >= t || t > c) return null;
+  if (t === c) return f === c - 1 ? "this month" : `since ${monthName(f, c)}`;
+  return `from ${monthName(f, c)} to ${monthName(t, c)}`;
+}
+
+/** A readiness change between two snapshot months, as the tone and words every screen shows for it: "+3 pts this
+ * month", "-7 pts since October", "Unchanged since October". null when there is no comparison to make. */
+export function trendChange(delta, from, to, current) {
+  const span = typeof delta === "number" ? changeSpan(from, to, current) : null;
+  if (!span) return null;
+  if (delta > 0) return { tone: "success", text: `+${delta} pts ${span}` };
+  if (delta < 0) return { tone: "danger", text: `${delta} pts ${span}` };
+  return { tone: "muted", text: `Unchanged ${span}` };
+}
+
+const MEASURE_PREFIX = { score: "score_delta", share: "delta" };
+
+/** `trendChange` for one measure of a trend payload (the summary's `readiness`): "score" is the weighted readiness
+ * score, "share" the share of controls implemented. The two can move in opposite directions, so a screen asks for
+ * the one it shows. */
+export function readinessChange(trend, measure) {
+  const prefix = MEASURE_PREFIX[measure];
+  if (!trend || !prefix) return null;
+  return trendChange(trend[`${prefix}_pts`], trend[`${prefix}_from`], trend[`${prefix}_to`], trend.current_month);
 }
 
 // Labels avoid "Not started" and "Not applicable": CONTROL_STATUS uses them, and both render as buttons on one row.

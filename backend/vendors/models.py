@@ -57,6 +57,9 @@ class Vendor(TenantModel):
     CADENCE_DAYS = {"quarterly": 91, "semiannual": 182}
     # Calendar years, so an annual review lands on the anniversary across 29 February.
     CADENCE_YEARS = {"annual": 1, "biennial": 2}
+    # Every word assurance() can give as the posture. "awaiting_review": nothing reviewed on file, only answers the
+    # vendor returned that nobody here has reviewed. An add-on reads this tuple to know the core applies that rule.
+    POSTURES = ("none", "awaiting_review", "unsatisfactory", "expired", "partial", "current")
 
     name = models.CharField(max_length=160)
     # The last matrix file's column layout, so the matrix can go back in their own shape:
@@ -117,24 +120,25 @@ class Vendor(TenantModel):
     def is_live(self):
         return self.status in (self.Status.ACTIVE, self.Status.OFFBOARDING)
 
-    def assurance(self):
-        """Counts of current, expired and unsatisfactory assessments plus one posture word. The register and the
-        notification feed both use it, so they never disagree."""
-        today = timezone.localdate()
+    def assurance(self, today=None):
+        """Counts of current, expired and unsatisfactory assessments plus one posture word. The register, the score,
+        the export and the notification feed all use it, so they never disagree. ``today`` lets a report read the
+        posture as it stood on another day."""
+        today = today or timezone.localdate()
         rows = list(self.assessments.all())
         current, expired, missing_result, unread = [], [], [], []
         for a in rows:
-            if a.expires_at and a.expires_at < today:
+            if a.awaits_review:
+                # The vendor's own answers, which nobody here has reviewed yet: awaiting review, neither assurance
+                # nor lapsed, whatever date the row carries. Counted as current, they let a vendor improve its own
+                # posture and rating by answering; counted as expired, as assurance held once and lapsed.
+                unread.append(a)
+            elif a.expires_at and a.expires_at < today:
                 expired.append(a)
             elif a.result == VendorAssessment.Result.UNSATISFACTORY:
                 missing_result.append(a)
             else:
                 current.append(a)
-                # The vendor's own answers, as its public link filed them, which nobody here has read yet. They are
-                # counted apart as well, so a reader can tell assurance that was reviewed from assurance that was only
-                # received.
-                if a.kind == VendorAssessment.Kind.QUESTIONNAIRE and a.result == VendorAssessment.Result.PENDING:
-                    unread.append(a)
         if not rows:
             posture = "none"
         elif missing_result:
@@ -143,8 +147,10 @@ class Vendor(TenantModel):
             posture = "expired"
         elif expired:
             posture = "partial"
-        else:
+        elif current:
             posture = "current"
+        else:
+            posture = "awaiting_review"
         return {
             "posture": posture,
             "current": len(current),
@@ -154,10 +160,12 @@ class Vendor(TenantModel):
             "review_overdue": bool(self.next_review_date and self.next_review_date < today),
         }
 
-    def risk_rating(self):
-        posture = self.assurance()["posture"]
+    def risk_rating(self, today=None):
+        posture = self.assurance(today)["posture"]
         tier_rank = {"critical": 3, "high": 2, "medium": 1, "low": 0}[self.tier]
-        posture_rank = {"none": 3, "unsatisfactory": 3, "expired": 2, "partial": 1, "current": 0}[posture]
+        # Answers awaiting review rank as nothing reviewed: a vendor's own word does not lower its rating.
+        posture_rank = {"none": 3, "awaiting_review": 3, "unsatisfactory": 3, "expired": 2, "partial": 1,
+                        "current": 0}[posture]
         score = tier_rank + posture_rank
         if score >= 5:
             return "critical"
@@ -227,6 +235,11 @@ class VendorAssessment(TenantModel):
     @property
     def is_expired(self):
         return bool(self.expires_at and self.expires_at < timezone.localdate())
+
+    @property
+    def awaits_review(self):
+        """A questionnaire the vendor returned that nobody here has reviewed: not assurance, and so never lapsed."""
+        return self.kind == self.Kind.QUESTIONNAIRE and self.result == self.Result.PENDING
 
 
 class SharedResponsibility(TenantModel):

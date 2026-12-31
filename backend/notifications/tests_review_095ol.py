@@ -44,11 +44,16 @@ class DismissedNoticesReturnTests(TestCase):
     def keys(self):
         return [i["key"] for i in self.c.get("/api/notifications/").data["results"]]
 
+    def dismiss(self):
+        # By the occurrence the feed gives, as the bell sends it since R8 (2026-12-27); the subject key alone is refused.
+        item = [i for i in self.c.get("/api/notifications/").data["results"] if i["key"] == self.key][0]
+        return self.c.post("/api/notifications/dismiss/", {"id": item["id"]}, format="json")
+
     def test_next_years_overdue_notice_is_not_silenced_by_this_years_dismissal(self):
         from django.utils import timezone
 
         self.assertIn(self.key, self.keys())
-        self.assertEqual(self.c.post("/api/notifications/dismiss/", {"key": self.key}, format="json").status_code, 200)
+        self.assertEqual(self.dismiss().status_code, 200)
         self.assertNotIn(self.key, self.keys())
         # Reviewed, and a cadence later it is overdue again.
         type(self.doc).objects.filter(pk=self.doc.pk).update(
@@ -56,7 +61,7 @@ class DismissedNoticesReturnTests(TestCase):
         self.assertIn(self.key, self.keys())
 
     def test_a_dismissal_holds_while_the_notice_is_about_the_same_date(self):
-        self.c.post("/api/notifications/dismiss/", {"key": self.key}, format="json")
+        self.assertEqual(self.dismiss().status_code, 200)
         self.assertNotIn(self.key, self.keys())
         self.assertNotIn(self.key, self.keys())
 

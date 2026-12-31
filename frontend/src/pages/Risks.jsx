@@ -11,6 +11,7 @@ import {
   FILTERS, IMPACT_WORDS, LIKELIHOOD_WORDS, SCALE, TEMPLATE_CSV, TYPES, deriveSummary, filterRisks,
 } from "../components/risks/vocab.js";
 import { Button } from "../components/ui/Button.jsx";
+import { DateField } from "../components/ui/DateField.jsx";
 import { useConfirm } from "../components/ui/Dialog.jsx";
 import { Notice } from "../components/ui/Notice.jsx";
 import { Empty, LoadError, Loading, Panel, PanelHeader } from "../components/ui/Panel.jsx";
@@ -143,8 +144,9 @@ export default function Risks({ me }) {
     setRisks((rs) => rs.map((r) => (r.id === updated.id ? updated : r)));
   }
 
+  // Resolves to whether the change was saved: the due-date field puts the saved date back when it was not.
   async function patch(payload) {
-    if (!selected) return;
+    if (!selected) return false;
     setSaving(true);
     setNotice(null);
     try {
@@ -153,8 +155,10 @@ export default function Risks({ me }) {
       await loadSummary();
       refreshCounts();
       setNotice({ ok: true, text: "Changes saved." });
+      return true;
     } catch (e) {
       setNotice({ ok: false, text: errorText(e, "Couldn't save that change.") });
+      return false;
     } finally {
       setSaving(false);
     }
@@ -440,7 +444,7 @@ export default function Risks({ me }) {
                     </select>
                   </Field>
                   <Field id="new-due" label="Due date">
-                    <input id="new-due" name="due" type="date" className="input" />
+                    <DateField id="new-due" name="due" className="input" />
                   </Field>
                   <Field id="new-likelihood" label="Likelihood">
                     <select id="new-likelihood" name="likelihood" className="input" defaultValue="3">

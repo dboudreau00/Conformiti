@@ -56,9 +56,36 @@ def record_today(force=False, scored=None):
         return None
 
 
+def _month(day):
+    return f"{day.year:04d}-{day.month:02d}"
+
+
+def _measured(point, key):
+    """Whether a point measured ``key``. A day with no applicable controls stores a share of 0 (``pct`` divides by
+    nothing), which is no measurement: compared with it, 3 of 10 implemented would read as a 30-point rise."""
+    if key == "pct":
+        return bool(point["applicable"])
+    return point[key] is not None
+
+
+def _change(points, key):
+    """The latest point's ``key`` less the last earlier point that measured it, with both months, or None when the
+    latest point did not measure it or nothing earlier did. The two months need not be neighbours (a month without a
+    snapshot, or a score recorded before scores were stored, is skipped), so the months travel with the delta and the
+    screen names them instead of calling every pair "this month"."""
+    measured = [p for p in points if _measured(p, key)]
+    if len(measured) < 2 or measured[-1] is not points[-1]:
+        return None
+    before, latest = measured[-2], measured[-1]
+    return {"pts": latest[key] - before[key], "from": before["month"], "to": latest["month"]}
+
+
 def trend(months=TREND_MONTHS):
-    """The last snapshot of each of the last ``months`` calendar months, plus the percentage-point delta between the
-    latest two. Months without a snapshot are omitted, so no history is invented."""
+    """The last snapshot of each of the last ``months`` calendar months, plus two deltas between the latest point and
+    the last earlier one that measured the same thing: ``delta_pts`` for the share implemented, ``score_delta_pts``
+    for the readiness score. Each carries the two months it compares (``*_from``, ``*_to``, as ``YYYY-MM``) and
+    ``current_month`` says which month it is now, so only last month to this month is called a monthly change.
+    Months without a snapshot are omitted, never filled in, so no history is invented."""
     today = timezone.localdate()
     first_month = today.replace(day=1)
     for _ in range(months - 1):
@@ -67,19 +94,20 @@ def trend(months=TREND_MONTHS):
     seen = {}
     for snap in ReadinessSnapshot.objects.filter(date__gte=first_month).order_by("date"):
         seen[(snap.date.year, snap.date.month)] = snap  # last one per month wins
-    for (year, month), snap in sorted(seen.items()):
+    for _key, snap in sorted(seen.items()):
         points.append({
             "label": snap.date.strftime("%b"),
-            "month": f"{year:04d}-{month:02d}",
+            "month": _month(snap.date),
             "date": snap.date.isoformat(),
             "pct": snap.pct,
             "score": snap.score,
             "implemented": snap.implemented,
             "applicable": snap.applicable,
         })
-    delta = points[-1]["pct"] - points[-2]["pct"] if len(points) >= 2 else None
-    # The score delta is offered only when both months measured a score.
-    scored = [p for p in points if p["score"] is not None]
-    score_delta = (scored[-1]["score"] - scored[-2]["score"]
-                   if len(scored) >= 2 and scored[-1] is points[-1] else None)
-    return {"points": points, "delta_pts": delta, "score_delta_pts": score_delta}
+    out = {"points": points, "current_month": _month(today)}
+    for prefix, key in (("delta", "pct"), ("score_delta", "score")):
+        change = _change(points, key) or {}
+        out[f"{prefix}_pts"] = change.get("pts")
+        out[f"{prefix}_from"] = change.get("from")
+        out[f"{prefix}_to"] = change.get("to")
+    return out

@@ -397,10 +397,18 @@ class EvidencePackageSerializer(serializers.ModelSerializer):
         return [{"id": s.pk, "name": s.name, "status": s.status} for s in successors if s.pk in readable]
 
     def get_pbc_summary(self, obj):
+        """Lines by status, where open and returned are work still owed. On a withdrawn package they are not: those
+        lines keep their status as history and are counted as ``closed`` instead, and none is overdue (review
+        2026-12-27, R5). The buckets still add up to ``total``."""
+        from .actionable import is_actionable
+
         counts = {"total": 0, "open": 0, "provided": 0, "accepted": 0, "returned": 0,
-                  "withdrawn": 0, "overdue": 0}
+                  "withdrawn": 0, "overdue": 0, "closed": 0}
         for r in obj.pbc_requests.all():
             counts["total"] += 1
+            if r.status in PbcRequest.ACTIONABLE and not is_actionable(r):
+                counts["closed"] += 1
+                continue
             counts[r.status] = counts.get(r.status, 0) + 1
             if r.is_overdue:
                 counts["overdue"] += 1

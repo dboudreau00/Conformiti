@@ -1,7 +1,9 @@
 from django import forms
 from django.contrib import admin
 from django.contrib.admin.forms import AdminAuthenticationForm
+from django.contrib.admin.forms import AdminPasswordChangeForm as AdminOwnPasswordChangeForm
 from django.contrib.auth.admin import UserAdmin
+from django.contrib.auth.forms import AdminPasswordChangeForm
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 
@@ -74,13 +76,41 @@ class MfaAdminAuthenticationForm(AdminAuthenticationForm):
 admin.site.login_form = MfaAdminAuthenticationForm
 admin.site.login_template = None
 
-_stock_password_change = admin.site.password_change
+class _SavesThePasswordOnly:
+    """Django's password forms save the whole account as the request read it, which would undo a deactivation, a
+    demotion or a removed capability made in between: these save the password and nothing else."""
+
+    def save(self, commit=True):
+        user = super().save(commit=False)
+        if commit:
+            user.save(update_fields=["password"])
+        return user
+
+
+class OwnPasswordChangeForm(_SavesThePasswordOnly, AdminOwnPasswordChangeForm):
+    """The admin's own "Change password" page."""
+
+
+class UserPasswordForm(_SavesThePasswordOnly, AdminPasswordChangeForm):
+    """The user admin's password page."""
 
 
 def _password_change(request, extra_context=None):
-    """The admin's own "Change password" page. Django's view saves through its own form, so the session-ending hook
-    lives here, as on the user admin's password page; it acts only on a saved form (a 302)."""
-    response = _stock_password_change(request, extra_context)
+    """The admin's own "Change password" page: Django's view, with a form that saves only the password. The
+    session-ending hook lives here, as on the user admin's password page; it acts only on a saved form (a 302)."""
+    from django.contrib.auth.views import PasswordChangeView
+    from django.urls import reverse
+
+    site = admin.site
+    defaults = {
+        "form_class": OwnPasswordChangeForm,
+        "success_url": reverse("admin:password_change_done", current_app=site.name),
+        "extra_context": {**site.each_context(request), **(extra_context or {})},
+    }
+    if site.password_change_template is not None:
+        defaults["template_name"] = site.password_change_template
+    request.current_app = site.name
+    response = PasswordChangeView.as_view(**defaults)(request)
     if request.method == "POST" and response.status_code == 302 and request.user.is_authenticated:
         from accounts.session_views import end_all_sessions
         from audit.events import record_auth_event
@@ -94,7 +124,31 @@ def _password_change(request, extra_context=None):
 
 admin.site.password_change = _password_change
 
-admin.site.register(Role)
+
+class _SavesOnlyWhatChanged:
+    """A change saved on the admin site writes only the fields the person changed on the page: a full save writes every
+    other field back as the page read it, undoing a deactivation, a demotion or a removed capability made in between."""
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        if obj is not None:
+            # The page carries the values it was opened with, and "changed" is measured against those, not against
+            # the record as it stands when the page is sent back.
+            for field in form.base_fields.values():
+                if not field.disabled:  # a disabled field (the password hash) is never put in the page
+                    field.show_hidden_initial = True
+        return form
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            return super().save_model(request, obj, form, change)
+        concrete = {field.name for field in obj._meta.concrete_fields}
+        obj.save(update_fields=[name for name in form.changed_data if name in concrete])
+
+
+@admin.register(Role)
+class RoleAdmin(_SavesOnlyWhatChanged, admin.ModelAdmin):
+    pass
 
 
 @admin.register(Workspace)
@@ -117,9 +171,10 @@ class WebAuthnCredentialAdmin(admin.ModelAdmin):
 
 
 @admin.register(User)
-class CustomUserAdmin(UserAdmin):
+class CustomUserAdmin(_SavesOnlyWhatChanged, UserAdmin):
     fieldsets = UserAdmin.fieldsets + (("Compliance", {"fields": ("role", "job_title")}),)
     list_display = ("username", "email", "first_name", "last_name", "role", "is_staff")
+    change_password_form = UserPasswordForm
 
     def user_change_password(self, request, id, form_url=""):
         """A password set here ends the account's sessions and is audited. This view saves through its own form without

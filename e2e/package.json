@@ -12,7 +12,7 @@
     "test:headed": "playwright test --headed",
     "report": "playwright show-report",
     "shots": "node shots.mjs",
-    "install-browsers": "playwright install --with-deps chromium"
+    "install-browsers": "playwright install --with-deps chromium firefox"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1"

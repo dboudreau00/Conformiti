@@ -148,6 +148,7 @@ export function ControlDetail({
     setSelDocs((sel) => (sel.some((d) => d.id === doc.id) ? sel.filter((d) => d.id !== doc.id) : [...sel, doc]));
   }
 
+  // Resolves to whether the change was saved: the date field puts the saved date back when it was not.
   async function patch(field, value) {
     setSaving(true);
     setNotice(null);
@@ -160,8 +161,10 @@ export function ControlDetail({
         last_tested_on: "Test date recorded.",
         test_interval_days: "Test interval updated.",
       }[field] || "Changes saved." });
+      return true;
     } catch (e) {
       setNotice({ err: errorText(e) });
+      return false;
     } finally {
       setSaving(false);
     }

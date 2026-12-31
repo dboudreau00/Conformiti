@@ -89,6 +89,13 @@ export default defineConfig({
       dependencies: ["setup"],
       testIgnore: /screenshots\.spec\.js/,
     },
+    // The date fields again in Firefox, which empties a part-typed date that React writes "" into; Chromium keeps it.
+    {
+      name: "firefox",
+      use: { ...devices["Desktop Firefox"], storageState: "./.auth/admin.json" },
+      dependencies: ["setup"],
+      testMatch: /date-input\.spec\.js/,
+    },
     // Opt-in (`npm run shots`): it writes PNGs into the repository, so it must never run as part of `npm test`.
     ...(process.env.SHOOT
       ? [{

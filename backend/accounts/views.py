@@ -2,7 +2,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
 from rest_framework import viewsets
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -31,12 +31,24 @@ User = get_user_model()
 def lock_administrators():
     """Row-lock the active administrators before a check that one of them can go. Two requests that each remove an
     administrator are then taken one after the other, and the second looks again at what the first left. The check and
-    the write run in the same transaction. SQLite takes no row locks, and already runs one writer at a time."""
+    the write run in the same transaction. SQLite takes no row locks, and already runs one writer at a time.
+
+    NO KEY UPDATE: it still makes those requests, and any change to or deletion of an administrator, wait, but not a
+    row elsewhere that names an administrator (an audit entry by them, say), whose reference PostgreSQL checks at
+    commit with a lock FOR UPDATE would block: that request could be holding the very row this one waits for."""
     return list(
-        User.objects.select_for_update(of=("self",)).filter(is_active=True)
+        User.objects.select_for_update(of=("self",), no_key=True).filter(is_active=True)
         .filter(Q(is_superuser=True) | Q(role__can_manage_users=True, role__is_auditor=False))
         .values_list("pk", flat=True)
     )
+
+
+def current_user(pk):
+    """The user as it stands now, read inside the caller's transaction after the locks it took. A change that waited on
+    lock_administrators() decides and saves from this, not from the copy it read before waiting, which would write back
+    what the change it waited for had just changed. No lock of its own: an administrator's row is already held by
+    lock_administrators(), and the write that follows saves only the fields it sets."""
+    return User.objects.select_related("role").filter(pk=pk).first()
 
 
 def other_active_administrator(user):
@@ -70,14 +82,23 @@ class RoleViewSet(viewsets.ModelViewSet):
         # No change may leave the workspace without an active administrator; dropping can_manage_users from a custom
         # role would otherwise bypass the user-level guard.
         role = serializer.instance
+        removing = serializer.validated_data.get("can_manage_users", True) is False
         with transaction.atomic():
-            if role.can_manage_users and serializer.validated_data.get("can_manage_users", True) is False:
+            if removing:
                 lock_administrators()
-                if not self._administrator_remains_without(role):
-                    raise PermissionDenied(
-                        "Removing user management from this role would leave no active "
-                        "administrator. Give another account a role that manages users first."
-                    )
+            # The role as it stands now, held until this edit commits: two edits of one role take turns, and each
+            # checks and saves from what the other left, not from the copy it read before.
+            current = Role.objects.select_for_update(no_key=True).filter(pk=role.pk).first()
+            if current is None:
+                raise NotFound()
+            if removing and current.can_manage_users and not self._administrator_remains_without(current):
+                raise PermissionDenied(
+                    "Removing user management from this role would leave no active "
+                    "administrator. Give another account a role that manages users first."
+                )
+            serializer.instance = current
+            # The auditor rule again, against the role as it is now.
+            serializer.validate(dict(serializer.validated_data))
             serializer.save()
 
     @staticmethod
@@ -154,20 +175,28 @@ class UserViewSet(viewsets.ModelViewSet):
                 raise PermissionDenied("You cannot change your own role. Ask another administrator.")
 
         deactivating = data.get("is_active") is False
-        new_role = data.get("role", target.role)
-        loses_admin = (
-            target.role and target.role.can_manage_users
-            and (new_role is None or not new_role.can_manage_users)
-        )
         with transaction.atomic():
-            if (deactivating or loses_admin) and not target.is_superuser:
-                if target.role and target.role.can_manage_users:
-                    lock_administrators()
-                    if not self._other_active_admins(target):
+            # Taken for any deactivation or role change, whatever the copy read before says the role is, so the check
+            # below reads a role no other removal is changing.
+            if (deactivating or "role" in data) and not target.is_superuser:
+                lock_administrators()
+            # Decided and saved from the user as it is now, not as it was read before any wait.
+            current = current_user(target.pk)
+            if current is None:
+                raise NotFound()
+            new_role = data.get("role", current.role)
+            loses_admin = (
+                current.role and current.role.can_manage_users
+                and (new_role is None or not new_role.can_manage_users)
+            )
+            if (deactivating or loses_admin) and not current.is_superuser:
+                if current.role and current.role.can_manage_users:
+                    if not self._other_active_admins(current):
                         raise PermissionDenied(
                             "This is the last active administrator. Assign the role to "
                             "someone else before removing it."
                         )
+            serializer.instance = current
             serializer.save()
 
     @action(detail=True, methods=["post"])
@@ -207,11 +236,15 @@ class UserViewSet(viewsets.ModelViewSet):
         if instance.is_staff and not actor.is_superuser:
             raise PermissionDenied("Only an administrator who works across workspaces can delete this account.")
         with transaction.atomic():
-            if instance.role and instance.role.can_manage_users:
-                lock_administrators()
-                if not self._other_active_admins(instance):
+            # Always, and before anything the delete reaches: the check reads a role no other removal is changing.
+            lock_administrators()
+            current = current_user(instance.pk)
+            if current is None:
+                return
+            if current.role and current.role.can_manage_users:
+                if not self._other_active_admins(current):
                     raise PermissionDenied("This is the last active administrator and cannot be deleted.")
-            instance.delete()
+            current.delete()
 
     @action(detail=False, methods=["get", "patch"], permission_classes=[IsAuthenticated])
     def me(self, request):

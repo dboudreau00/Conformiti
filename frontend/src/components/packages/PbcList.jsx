@@ -5,6 +5,7 @@ import { errorText } from "../../utils/a11y.js";
 import { fmtDate } from "../../utils/format.js";
 import { Badge } from "../ui/Badge.jsx";
 import { Button, IconButton } from "../ui/Button.jsx";
+import { DateField } from "../ui/DateField.jsx";
 import { TextDialog, useConfirm } from "../ui/Dialog.jsx";
 import { Empty, Label, LoadError, Loading, Panel, PanelHeader } from "../ui/Panel.jsx";
 
@@ -268,9 +269,8 @@ export function PbcList({ pkg, mine = false, controls = [], canRaise = false, ca
           </div>
           <div>
             <label htmlFor={id("due")} className="field-label">Due</label>
-            <input
+            <DateField
               id={id("due")}
-              type="date"
               className="input"
               value={form.due_date}
               onChange={(e) => setForm({ ...form, due_date: e.target.value })}
@@ -430,9 +430,8 @@ export function PbcList({ pkg, mine = false, controls = [], canRaise = false, ca
                   <form onSubmit={(e) => saveEdit(e, r)} className="mt-2 grid gap-2 sm:grid-cols-[160px_minmax(0,1fr)_120px_auto]">
                     <div>
                       <label htmlFor={id(`edit-due-${r.id}`)} className="field-label">Due</label>
-                      <input
+                      <DateField
                         id={id(`edit-due-${r.id}`)}
-                        type="date"
                         className="input input-sm"
                         value={editing.due_date}
                         onChange={(e) => setEditing({ ...editing, due_date: e.target.value })}

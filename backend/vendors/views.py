@@ -277,14 +277,15 @@ class VendorViewSet(viewsets.ModelViewSet):
         live = Vendor.objects.filter(status__in=("active", "offboarding"))
         rows = list(live.prefetch_related("assessments"))
         by_rating = {"critical": 0, "high": 0, "moderate": 0, "low": 0}
-        by_posture = {"none": 0, "unsatisfactory": 0, "expired": 0, "partial": 0, "current": 0}
+        by_posture = dict.fromkeys(Vendor.POSTURES, 0)
         for v in rows:
             by_rating[v.risk_rating()] += 1
             by_posture[v.assurance()["posture"]] += 1
+        # Answers awaiting review are not assurance, so they are not assurance about to run out either.
         expiring = VendorAssessment.objects.filter(
             vendor__in=live, expires_at__gte=today,
             expires_at__lte=today + timezone.timedelta(days=60),
-        ).count()
+        ).exclude(kind=VendorAssessment.Kind.QUESTIONNAIRE, result=VendorAssessment.Result.PENDING).count()
         return Response({
             "vendors": len(rows),
             "by_rating": by_rating,
@@ -300,9 +301,10 @@ class VendorViewSet(viewsets.ModelViewSet):
         response = HttpResponse(content_type="text/csv")
         response["Content-Disposition"] = 'attachment; filename="vendors.csv"'
         writer = csv.writer(response)
+        # "Awaiting review" goes last, so a sheet that reads the columns by position keeps working.
         writer.writerow(["Vendor", "Category", "Tier", "Status", "Data handled", "Owner",
                          "Assurance", "Current", "Expired", "Risk rating", "Next review",
-                         "Controls", "Open risks"])
+                         "Controls", "Open risks", "Awaiting review"])
         for v in self.filter_queryset(self.get_queryset()):
             a = v.assurance()
             writer.writerow(csv_safe([
@@ -310,6 +312,7 @@ class VendorViewSet(viewsets.ModelViewSet):
                 person_name(v.owner), a["posture"], a["current"], a["expired"],
                 v.risk_rating(), v.next_review_date or "",
                 v.n_controls, v.n_open_risks,     # annotated by get_queryset
+                a["unread"],
             ]))
         return response
 

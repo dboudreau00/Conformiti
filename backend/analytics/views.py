@@ -130,15 +130,16 @@ class AnalyticsSummaryView(APIView):
         record_today(scored=scored)  # idempotent: first hit of the day records a point
         history = trend()
         # `pct` is the share marked implemented (what the trend history holds); `score` is the register's
-        # weighted measure and leads the dashboard.
+        # weighted measure and leads the dashboard. Each delta comes with the two months it compares.
         readiness = {
             "pct": round(control_status["implemented"] / applicable_all * 100) if applicable_all else 0,
             "implemented": control_status["implemented"],
             "applicable": applicable_all,
             "score": scored["score"],
             "bands": scored["bands"],
-            "delta_pts": history["delta_pts"],
-            "score_delta_pts": history.get("score_delta_pts"),
+            **{k: history[k] for k in ("delta_pts", "delta_from", "delta_to",
+                                       "score_delta_pts", "score_delta_from", "score_delta_to",
+                                       "current_month")},
             "trend": history["points"],
         }
 

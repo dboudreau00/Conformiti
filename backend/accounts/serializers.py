@@ -12,6 +12,15 @@ from .tenancy import CurrentWorkspaceDefault
 User = get_user_model()
 
 
+def save_only(instance, validated_data):
+    """Set and save only the fields a request sets. A full save writes every other field back as this copy read it,
+    undoing a change another request made in between: a deactivation, a demotion, a password reset."""
+    for key, value in validated_data.items():
+        setattr(instance, key, value)
+    instance.save(update_fields=list(validated_data))
+    return instance
+
+
 class RoleSerializer(serializers.ModelSerializer):
     # The hidden field lets the per-workspace unique-name validator answer 400 instead of the database's 500.
     workspace = serializers.HiddenField(default=CurrentWorkspaceDefault())
@@ -50,6 +59,9 @@ class RoleSerializer(serializers.ModelSerializer):
             "is_auditor", "is_system", "workspace",
         ]
         read_only_fields = ["is_system"]
+
+    def update(self, instance, validated_data):
+        return save_only(instance, validated_data)
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -158,10 +170,14 @@ class UserWriteSerializer(serializers.ModelSerializer):
         password = validated_data.pop("password", None)
         for k, v in validated_data.items():
             setattr(instance, k, v)
+        changed = list(validated_data)
         if password:
             self._validate_password(password, instance)
             instance.set_password(password)
-        instance.save()
+            changed.append("password")
+        # Only the fields this request sets: a full save writes every other field back as this copy read it, undoing
+        # a change another request made in between.
+        instance.save(update_fields=changed)
         if password:
             # An administrator setting a password is a recovery path for an account that may be in the wrong hands, so
             # it ends the account's sessions, as the person's own change and the MFA reset do.
@@ -185,6 +201,10 @@ class ProfileUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ["first_name", "last_name", "job_title", "digest"]
+
+    def update(self, instance, validated_data):
+        # ``instance`` is the account as the request's sign-in read it, before any change made to it since.
+        return save_only(instance, validated_data)
 
 
 class PasswordChangeSerializer(serializers.Serializer):

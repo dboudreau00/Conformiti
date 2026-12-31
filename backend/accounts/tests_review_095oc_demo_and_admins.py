@@ -435,7 +435,8 @@ class LastAdministratorLockTests(TestCase):
         r = self.as_user(self.boss).patch(f"/api/users/{self.other.pk}/", {"role": self.roles["Viewer"].pk},
                                          format="json")
         self.assertEqual(r.status_code, 200, r.data)
-        self.assertEqual([(m, k) for m, k, _ in seen], [("User", {"of": ("self",)})])
+        # 0.9.5om review: NO KEY UPDATE, so a row that only names an administrator does not wait at its commit.
+        self.assertEqual([(m, k) for m, k, _ in seen], [("User", {"of": ("self",), "no_key": True})])
         self.assertTrue(all(atomic for _, _, atomic in seen))
 
     def test_deactivating_and_deleting_one_lock_them_too(self):
@@ -454,7 +455,9 @@ class LastAdministratorLockTests(TestCase):
         seen = self.watch_locks()
         r = self.as_user(self.boss).patch(f"/api/roles/{custom.pk}/", {"can_manage_users": False}, format="json")
         self.assertEqual(r.status_code, 200, r.data)
-        self.assertEqual(len(seen), 1)
+        # 0.9.5om review: the administrators, then the role itself, read again under its lock.
+        self.assertEqual([(m, k) for m, k, _ in seen],
+                         [("User", {"of": ("self",), "no_key": True}), ("Role", {"no_key": True})])
 
     def test_an_edit_that_keeps_every_administrator_asks_for_no_lock(self):
         seen = self.watch_locks()

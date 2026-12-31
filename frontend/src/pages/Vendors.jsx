@@ -8,6 +8,7 @@ import DocumentViewer from "../components/documents/DocumentViewer.jsx";
 import { Badge } from "../components/ui/Badge.jsx";
 import { Button } from "../components/ui/Button.jsx";
 import { ControlPicker } from "../components/controls/ControlPicker.jsx";
+import { DateField } from "../components/ui/DateField.jsx";
 import { Meter } from "../components/ui/Meter.jsx";
 import { useConfirm } from "../components/ui/Dialog.jsx";
 import { Notice } from "../components/ui/Notice.jsx";
@@ -37,6 +38,7 @@ const POSTURE = {
   partial: { label: "Partial", tone: "warning" },
   expired: { label: "Expired", tone: "danger" },
   unsatisfactory: { label: "Unsatisfactory", tone: "danger" },
+  awaiting_review: { label: "Awaiting review", tone: "info" },
   none: { label: "No assurance", tone: "muted" },
 };
 const RATING = {
@@ -185,12 +187,13 @@ function OverviewTab({ vendor, users, canManage, busy, onSave, onReviewed }) {
   const posture = POSTURE[a.posture] || POSTURE.none;
   const rating = RATING[vendor.risk_rating] || RATING.moderate;
   const unsatisfactoryNote = a.unsatisfactory ? ` · ${a.unsatisfactory} unsatisfactory` : "";
+  const awaitingNote = a.unread ? ` · ${a.unread} awaiting review` : "";
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Risk rating" value={rating.label} tone={rating.tone} />
         <StatCard label="Assurance" value={posture.label} tone={posture.tone}
-                  detail={`${a.current || 0} current · ${a.expired || 0} expired${unsatisfactoryNote}`} />
+                  detail={`${a.current || 0} current · ${a.expired || 0} expired${unsatisfactoryNote}${awaitingNote}`} />
         <StatCard label="Next review" value={fmtDate(vendor.next_review_date)} tone={vendor.is_review_overdue ? "danger" : "muted"}
                   detail={vendor.last_reviewed ? `Last reviewed ${fmtDate(vendor.last_reviewed)}` : "Never reviewed"} />
         <StatCard
@@ -246,14 +249,135 @@ const EMPTY_ASSESSMENT = {
   result: "pending", document: "", findings: "",
 };
 
-function AssessmentsTab({ vendor, docs, canManage, busy, onFile, onRemove, onOpen }) {
+// A questionnaire the vendor returned, or one filed with no outcome, that nobody here has reviewed: not assurance.
+const awaitsReview = (r) => r.kind === "questionnaire" && r.result === "pending";
+const ANSWER_LABEL = Object.fromEntries(QUESTIONNAIRE_ANSWERS);
+
+// The outcomes a questionnaire awaiting review can be given. `about` names the row in each button's accessible name
+// where several rows carry the same three buttons.
+function OutcomeButtons({ busy, onPick, about }) {
+  return (
+    <span className="flex flex-wrap gap-2">
+      {OUTCOMES.map(([k, l]) => (
+        <Button
+          key={k}
+          size="sm"
+          variant={k === "unsatisfactory" ? "danger" : k === "satisfactory" ? "primary" : "secondary"}
+          disabled={busy}
+          aria-label={about ? `${l}: ${about}` : undefined}
+          onClick={() => onPick(k, l)}
+        >
+          {l}
+        </Button>
+      ))}
+    </span>
+  );
+}
+
+function AwaitingReviewRow({ r, position, total, questions, canManage, busy, onOutcome, onRemove }) {
+  const [open, setOpen] = useState(false);
+  const answers = r.answers || {};
+  const given = questions.filter((q) => answers[q.id]?.answer);
+  const noes = given.filter((q) => answers[q.id].answer === "no").length;
+  const name = r.title || KIND_LABEL.questionnaire;
+  // Every questionnaire returned by link carries the same title, so each control names its row by date and place too:
+  // an outcome cannot be changed here once recorded.
+  const about = `${name}, filed ${fmtInstant(r.created_at)}, ${position} of ${total}`;
+  return (
+    <li data-awaiting className="flex flex-wrap items-start justify-between gap-3 px-5 py-3">
+      <div className="min-w-0">
+        <p className="text-[13px] font-medium text-ink">{name}</p>
+        <Label className="mt-0.5 block whitespace-normal">
+          Filed {fmtInstant(r.created_at)}
+          {r.expires_at ? ` · expiry date ${fmtDate(r.expires_at)}` : ""}
+          {` · ${given.length} of ${questions.length} answered`}
+          {noes ? `, ${noes} answered No` : ""}
+        </Label>
+        {r.findings ? <p className="mt-1 text-xs text-muted">{r.findings}</p> : null}
+        {given.length ? (
+          <Button size="sm" variant="ghost" className="mt-1" aria-expanded={open}
+                  aria-label={`${open ? "Hide" : "Show"} the answers: ${about}`} onClick={() => setOpen((x) => !x)}>
+            {open ? "Hide the answers" : "Show the answers"}
+          </Button>
+        ) : null}
+        {open ? (
+          <ul className="mt-2 space-y-1.5 text-xs" aria-label={`Answers in ${about}`}>
+            {given.map((q) => (
+              <li key={q.id}>
+                <span className="text-ink">{q.text}</span>{" "}
+                <span className="font-medium text-ink">{ANSWER_LABEL[answers[q.id].answer] || answers[q.id].answer}</span>
+                {answers[q.id].note ? <span className="block text-muted">{answers[q.id].note}</span> : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge tone="info" dot>Awaiting review</Badge>
+        {canManage ? <OutcomeButtons busy={busy} about={about} onPick={(k, l) => onOutcome(r, k, l)} /> : null}
+        {canManage ? (
+          <Button size="sm" variant="ghost" onClick={() => onRemove(r)} disabled={busy} aria-label={`Remove ${about}`}>
+            Remove
+          </Button>
+        ) : null}
+      </div>
+    </li>
+  );
+}
+
+function AssessmentsTab({ vendor, docs, canManage, busy, onFile, onRemove, onOpen, onOutcome }) {
   const [adding, setAdding] = useState(false);
   const [a, setA] = useState(EMPTY_ASSESSMENT);
   const set = (k) => (e) => setA((cur) => ({ ...cur, [k]: e.target.value }));
   const rows = (vendor.assessments || []).filter((x) => x.kind !== "questionnaire");
+  // Every questionnaire awaiting review, not only the latest returned by link: an older one, or one filed with no
+  // outcome, holds the vendor's posture at "awaiting review" until somebody records one here.
+  const waiting = (vendor.assessments || []).filter(awaitsReview)
+    .sort((x, y) => (x.created_at < y.created_at ? 1 : -1));
+  // A recorded outcome takes its row away, and the focus with it: it goes to the row that takes its place (or the one
+  // above, after the last), and to the panel's heading once none is left, which stays up until the tab is left.
+  const [reviewedHere, setReviewedHere] = useState(0);
+  const waitingBox = useRef(null);
+  const focusAt = useRef(null);
+  useEffect(() => {
+    if (focusAt.current === null || busy || !waitingBox.current) return;
+    const rows = waitingBox.current.querySelectorAll("li[data-awaiting]");
+    const row = rows[Math.min(focusAt.current, rows.length - 1)];
+    focusAt.current = null;
+    const heading = waitingBox.current.querySelector("h2");
+    const target = row ? row.querySelector("button:not([disabled])") : heading;
+    if (target === heading) heading?.setAttribute("tabindex", "-1");
+    target?.focus();
+  });
+  const pick = async (r, result, label) => {
+    const at = waiting.findIndex((x) => x.id === r.id);
+    if (await onOutcome(r, result, label)) {
+      focusAt.current = at;
+      setReviewedHere((n) => n + 1);
+    }
+  };
 
   return (
     <div className="space-y-4">
+      {waiting.length || reviewedHere ? (
+        <div ref={waitingBox}>
+          <Panel className="overflow-hidden" aria-label="Questionnaires awaiting review">
+            <PanelHeader title="Questionnaires awaiting review"
+                         meta={waiting.length ? `${waiting.length} not yet reviewed` : "All reviewed"} />
+            {waiting.length ? (
+              <ul className="divide-y divide-line">
+                {waiting.map((r, i) => (
+                  <AwaitingReviewRow key={r.id} r={r} position={i + 1} total={waiting.length}
+                                     questions={vendor.questionnaire || []} canManage={canManage}
+                                     busy={busy} onOutcome={pick} onRemove={onRemove} />
+                ))}
+              </ul>
+            ) : (
+              <p className="px-5 py-4 text-[13px] text-muted">Every questionnaire on file has an outcome.</p>
+            )}
+          </Panel>
+        </div>
+      ) : null}
       <Panel className="overflow-hidden">
         <PanelHeader title="Assurance reports" meta={`${rows.length} on file`}>
           {canManage ? (
@@ -290,16 +414,16 @@ function AssessmentsTab({ vendor, docs, canManage, busy, onFile, onRemove, onOpe
                   />
                 </Field>
                 <Field id="as-issued" label="Issued">
-                  <input id="as-issued" type="date" className="input input-sm" value={a.issued_at} onChange={set("issued_at")} />
+                  <DateField id="as-issued" className="input input-sm" value={a.issued_at} onChange={set("issued_at")} />
                 </Field>
                 <Field id="as-expires" label="Expires / next due">
-                  <input id="as-expires" type="date" className="input input-sm" value={a.expires_at} onChange={set("expires_at")} />
+                  <DateField id="as-expires" className="input input-sm" value={a.expires_at} onChange={set("expires_at")} />
                 </Field>
                 <Field id="as-pstart" label="Period start">
-                  <input id="as-pstart" type="date" className="input input-sm" value={a.period_start} onChange={set("period_start")} />
+                  <DateField id="as-pstart" className="input input-sm" value={a.period_start} onChange={set("period_start")} />
                 </Field>
                 <Field id="as-pend" label="Period end">
-                  <input id="as-pend" type="date" className="input input-sm" value={a.period_end} onChange={set("period_end")} />
+                  <DateField id="as-pend" className="input input-sm" value={a.period_end} onChange={set("period_end")} />
                 </Field>
                 <Field id="as-result" label="Our conclusion">
                   <select id="as-result" className="input input-sm" value={a.result} onChange={set("result")}>
@@ -521,7 +645,7 @@ function SendToVendor({ vendor, busy, act, refresh, ask }) {
   );
 }
 
-function QuestionnaireTab({ vendor, canManage, busy, onSubmit, act, refresh, ask }) {
+function QuestionnaireTab({ vendor, canManage, busy, onSubmit, onOutcome, act, refresh, ask }) {
   const latest = (vendor.assessments || [])
     .filter((x) => x.kind === "questionnaire")
     .sort((x, y) => (x.created_at < y.created_at ? 1 : -1))[0];
@@ -556,26 +680,7 @@ function QuestionnaireTab({ vendor, canManage, busy, onSubmit, act, refresh, ask
             Returned by {returned.respondent_name || returned.sent_to}
             {returned.respondent_title ? ` (${returned.respondent_title})` : ""} on {fmtInstant(latest.created_at)}.
           </span>
-          {canManage ? (
-            <span className="flex flex-wrap gap-2">
-              {OUTCOMES.map(([k, l]) => (
-                <Button
-                  key={k}
-                  size="sm"
-                  variant={k === "unsatisfactory" ? "danger" : k === "satisfactory" ? "primary" : "secondary"}
-                  disabled={busy}
-                  onClick={() =>
-                    act(async () => {
-                      await api.patch(`/vendor-assessments/${latest.id}/`, { result: k });
-                      await refresh();
-                    }, `Outcome recorded: ${l.toLowerCase()}.`, "Couldn't record the outcome.")
-                  }
-                >
-                  {l}
-                </Button>
-              ))}
-            </span>
-          ) : null}
+          {canManage ? <OutcomeButtons busy={busy} onPick={(k, l) => onOutcome(latest, k, l)} /> : null}
         </div>
       ) : null}
       <Panel className="overflow-hidden">
@@ -1417,6 +1522,12 @@ export default function Vendors({ me }) {
     }
   }
   const refresh = async () => { await loadVendors(); if (selectedId) await loadDetail(selectedId); };
+  // The one way a questionnaire awaiting review is given an outcome, from either tab; the API records who reviewed it.
+  const recordOutcome = (r, result, label) =>
+    act(async () => {
+      await api.patch(`/vendor-assessments/${r.id}/`, { result });
+      await refresh();
+    }, `Outcome recorded: ${label.toLowerCase()}.`, "Couldn't record the outcome.");
 
   const filtered = useMemo(() => (vendors || []).filter((v) =>
     (!filter.tier || v.tier === filter.tier)
@@ -1652,6 +1763,7 @@ export default function Vendors({ me }) {
                   canManage={canManage}
                   busy={busy}
                   onOpen={openAssessmentDoc}
+                  onOutcome={recordOutcome}
                   onFile={(body) =>
                     act(async () => {
                       await api.post("/vendor-assessments/", body);
@@ -1667,11 +1779,12 @@ export default function Vendors({ me }) {
                       // a reload that fails after a successful DELETE is act's notice to report.
                       onConfirm: async () => {
                         let refused = null;
+                        const what = r.kind === "questionnaire" ? "questionnaire" : "report";
                         await act(async () => {
                           try { await api.delete(`/vendor-assessments/${r.id}/`); } catch (e) { refused = e; throw e; }
                           await refresh();
-                        }, "Report removed.", "Couldn't remove the report.");
-                        if (refused) throw new Error(errorText(refused, "Couldn't remove the report."));
+                        }, what === "questionnaire" ? "Questionnaire removed." : "Report removed.", `Couldn't remove the ${what}.`);
+                        if (refused) throw new Error(errorText(refused, `Couldn't remove the ${what}.`));
                       },
                     })
                   }
@@ -1685,6 +1798,7 @@ export default function Vendors({ me }) {
                   act={act}
                   ask={ask}
                   refresh={refresh}
+                  onOutcome={recordOutcome}
                   onSubmit={(body) =>
                     act(async () => {
                       await api.post("/vendor-assessments/", body);

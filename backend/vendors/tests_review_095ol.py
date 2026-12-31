@@ -74,8 +74,8 @@ class MatrixNamesAControlOnceTests(APITestBase):
 
 
 class UnreadQuestionnaireTests(APITestBase):
-    """A questionnaire the vendor submitted and nobody has reviewed is counted apart, as ``unread``. Whether it should
-    stop counting as assurance is recorded in REVIEWS.md (0.9.5ol review, B7) and is not changed here."""
+    """A questionnaire the vendor submitted and nobody has reviewed is counted apart, as ``unread``. Since B7 was
+    decided it is awaiting review and no longer assurance (``tests_review_095om_assurance``)."""
 
     def setUp(self):
         super().setUp()
@@ -85,7 +85,8 @@ class UnreadQuestionnaireTests(APITestBase):
     def test_the_vendors_own_unread_answers_are_counted_apart(self):
         self.assertEqual(self.vendor.assurance()["unread"], 0)
         row = VendorAssessment.objects.create(vendor=self.vendor, kind="questionnaire", result="pending")
-        self.assertEqual((self.vendor.assurance()["posture"], self.vendor.assurance()["unread"]), ("current", 1))
+        self.assertEqual((self.vendor.assurance()["posture"], self.vendor.assurance()["unread"]),
+                         ("awaiting_review", 1))
         row.result = "satisfactory"
         row.save()
         self.assertEqual((self.vendor.assurance()["posture"], self.vendor.assurance()["unread"]), ("current", 0))

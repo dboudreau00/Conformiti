@@ -281,8 +281,10 @@ uses it.
   ownership-coverage figure meaningful, what the readiness score counts, and
   what lets the organisation assign a control owner a PBC line they can answer
   without seeing the rest of the audit package.
-- **Readiness that is measured.** Daily snapshots feed the dashboard trend and
-  the month-over-month delta. Marking a control *not applicable* removes it
+- **Readiness that is measured.** Daily snapshots feed the dashboard trend. Its
+  change compares the latest two months that recorded the figure, and says
+  which months when they are not last month and this month.
+  Marking a control *not applicable* removes it
   from the denominator. The audit trail records who changed the control's
   status and when, but not the new value, and there is no field for a
   justification: keep the reasoning in a document linked to the control.

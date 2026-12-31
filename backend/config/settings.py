@@ -215,6 +215,10 @@ else:
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
             "NAME": Path(os.getenv("SQLITE_PATH") or (BASE_DIR / "db.sqlite3")),
+            # A transaction takes the write lock as it begins, so one that reads and then writes (a move, a delete of
+            # evidence) waits for a busy database, up to the timeout, instead of failing at once with "database is
+            # locked" when it reaches its first write.
+            "OPTIONS": {"transaction_mode": "IMMEDIATE"},
         }
     }
 

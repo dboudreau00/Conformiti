@@ -1,7 +1,8 @@
 """Retire the demo dataset. Idempotent: a later run resets no status, deletes no readiness history and no sample row,
 because what changed since the retirement is the operator's. The retirement record stops ``bootstrap_demo`` seeding it
-back. A row is the demo's only when the seeder recorded it or a demo account made it: a real row that shares a demo
-name, or has no creator, stays, and a workspace that never held the demo loses nothing."""
+back. A row is the demo's only when the seeder recorded it or a demo account made it, or, for the audit package the
+seeder never recorded, when it still carries everything the seeder wrote on it: a real row that shares a demo name, or
+has no creator, stays, and a workspace that never held the demo loses nothing."""
 from functools import reduce
 from operator import or_
 
@@ -21,6 +22,12 @@ from accounts.management.commands.bootstrap_demo import (
 )
 
 DEMO_USERNAMES = [u[0] for u in DEMO_USERS]
+# What bootstrap_demo has written on its audit package since 0.3.0, the release that added it. The package is sealed as
+# it is seeded, so none of it can change afterwards. Its maker is mia, or admin where there is no mia, and the package
+# keeps that account's full name as get_full_name() writes it.
+DEMO_PACKAGE_MAKERS = [f"{u[1]} {u[2]}" for u in DEMO_USERS if u[0] in ("mia", "admin")]
+DEMO_AUDIT_FIRM = "Northgate Assurance LLP"
+DEMO_SCOPE_NOTE = "Controls supporting the Security trust services criterion."
 DEMO_RISKS = [
     "MFA not enforced for contractor accounts",
     "Incident response plan review overdue",
@@ -189,7 +196,23 @@ class Command(BaseCommand):
         in_scope = AccessReview.objects.all() if retiring else AccessReview.objects.none()
         reviews = in_scope.filter(name__regex=ACCESS_REVIEW_PATTERN, created_by__in=demo_pks)
         in_scope = EvidencePackage.objects.all() if retiring else EvidencePackage.objects.none()
-        packages = in_scope.filter(name=DEMO_PACKAGE_NAME, created_by__in=demo_pks)
+        made_by_the_demo = Q(created_by__in=demo_pks)
+        if seeded_here:
+            # The seeder records no package, so once its maker's account is deleted only what the seeder wrote on it
+            # tells it apart: a real package may share its name, and a real maker the name of a demo account. A
+            # roll-forward copies the firm and the scope note but names the package it came from. One mark short, the
+            # package stays and is reported below.
+            made_by_the_demo |= Q(created_by__isnull=True, created_by_name__in=DEMO_PACKAGE_MAKERS,
+                                  audit_firm=DEMO_AUDIT_FIRM, scope_note=DEMO_SCOPE_NOTE, prior_package__isnull=True)
+        packages = in_scope.filter(made_by_the_demo, name=DEMO_PACKAGE_NAME)
+        # Named like the demo's, with no maker left to say whose they are: kept, and counted before any delete.
+        unclaimed = (in_scope.filter(name=DEMO_PACKAGE_NAME, created_by__isnull=True)
+                     .exclude(pk__in=packages.values("pk")).count() if seeded_here else 0)
+        # A sample document that a package of the organisation's own sealed or withdrew stays: that package keeps every
+        # pin it sealed. The demo's own packages go, and what they pinned with them.
+        from attestations.locking import sealed_evidence
+        kept = sealed_evidence(docs, EvidencePackage.objects.exclude(pk__in=packages.values("pk")))
+        kept_pks = list(kept.values_list("pk", flat=True))
         # Vendors cascade to their assessments and RACI rows; a risk that named one is kept and loses the link.
         from compliance.models import Responsibility
         from documents.models import FolderPermission
@@ -211,7 +234,7 @@ class Command(BaseCommand):
             ("Sample vendors", vendors.count()),
             ("Seeded RACI rows", raci.count()),
             ("Seeded folder grants", seeded_grants.count()),
-            ("Sample documents", docs.count()),
+            ("Sample documents", docs.exclude(pk__in=kept_pks).count()),
             ("Sample risks", risks.count()),
             ("Sample meeting series", series.count()),
             ("Sample champion groups", groups.count()),
@@ -233,20 +256,29 @@ class Command(BaseCommand):
         owned_count = demo_owned.count()
 
         if not dry:
+            from attestations.locking import EvidenceHeld, delete_document
+            from django.http import Http404
+
             history.delete()
+            # The demo's packages before its documents, so what they pinned is no longer evidence by the time it goes.
+            packages.delete()
             # The rows go now and the bytes once the removal has committed: deleted here, a failure further down would
-            # roll the rows back and leave documents whose files are gone.
+            # roll the rows back and leave documents whose files are gone. Each goes by the lock order a seal shares,
+            # so one sealed into a package of the organisation's own since the count is kept as well.
             stored = []
-            for doc in docs:
-                stored += [(f.storage, f.name) for f in [doc.file, *(v.file for v in doc.versions.all())] if f]
-                doc.delete()
+            for doc in docs.exclude(pk__in=kept_pks):
+                files = [(f.storage, f.name) for f in [doc.file, *(v.file for v in doc.versions.all())] if f]
+                try:
+                    delete_document(doc)
+                except (EvidenceHeld, Http404):
+                    continue
+                stored += files
             transaction.on_commit(lambda: [storage.delete(name) for storage, name in stored])
             risks.delete()
             series.delete()
             groups.delete()
             events.delete()
             reviews.delete()
-            packages.delete()
             audit_rows.delete()
             raci.delete()
             vendors.delete()
@@ -280,6 +312,12 @@ class Command(BaseCommand):
                           f"{', '.join(u.username for u in demo_users) or 'none'}")
         for label, n in counts:
             self.stdout.write(f"{label} {would}deleted: {n}")
+        if kept_pks:
+            self.stdout.write(f"Sample documents {would}kept, as evidence in a sealed or withdrawn audit package of "
+                              f"your own: {len(kept_pks)}")
+        if unclaimed:
+            self.stdout.write(f"Evidence packages named \"{DEMO_PACKAGE_NAME}\" {would}kept, as nothing shows the demo "
+                              f"made them: {unclaimed}")
         if program_state == PROGRAMME_READ:
             self.stdout.write(f"Seeded control statuses {would}reset to Not started: {len(reset)}")
         elif program_state == PROGRAMME_UNREADABLE:

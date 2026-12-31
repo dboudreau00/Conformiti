@@ -38,7 +38,9 @@ class FeedTests(APITestBase):
         self.assertEqual(c.get("/api/notifications/").data["unread"], 0)
         self.assertEqual(c.post("/api/notifications/dismiss/", {"key": "made-up"}, format="json").status_code, 404)
         self.assertEqual(c.post("/api/notifications/dismiss/", {}, format="json").status_code, 400)
-        r = c.post("/api/notifications/dismiss/", {"key": f"doc-overdue:{doc.pk}"}, format="json")
+        # A dismissal names the occurrence the feed gave (its ``id``), not the subject key alone (R8, 2026-12-27).
+        item = [i for i in c.get("/api/notifications/").data["results"] if i["key"] == f"doc-overdue:{doc.pk}"][0]
+        r = c.post("/api/notifications/dismiss/", {"id": item["id"]}, format="json")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(c.get("/api/notifications/").data["results"], [])
 

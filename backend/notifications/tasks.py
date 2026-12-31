@@ -269,15 +269,10 @@ SEVERITY_ORDER = ("critical", "high", "medium", "low", "info")
 
 
 def digest_items(user):
-    """The person's tray as the bell shows it: computed now, dismissed items left out."""
-    from .models import NotificationReceipt
-    from .notifications import build, receipt_key
+    """The person's tray as the bell shows it: computed now, dismissed items left out (``build`` does both)."""
+    from .notifications import build
 
-    items = build(user)
-    dismissed = set(NotificationReceipt.objects.filter(
-        user=user, key__in=[receipt_key(i) for i in items], dismissed_at__isnull=False,
-    ).values_list("key", flat=True))
-    return [i for i in items if receipt_key(i) not in dismissed]
+    return build(user)
 
 
 def run_digests(dry_run=False, today=None):

@@ -45,8 +45,9 @@ deletes an entry, in the application or in the Django admin. Keep `/admin/`
 reachable only by the people who need it.
 
 **Readiness history.** A snapshot is recorded every day (and on the first
-dashboard visit of a day). The dashboard's trend and month-over-month delta
-come from those snapshots.
+dashboard visit of a day). The dashboard's trend and its change come from
+those snapshots. The change compares the latest two months that recorded the
+figure, and says which months when they are not last month and this month.
 
 **Workspaces.** One installation can serve several organisations, each a
 workspace with its own users, roles, folders, documents, risks and audit
@@ -311,7 +312,8 @@ extend that access. The **Request list**
 on each package is what the auditor has asked for: raise lines (or let the
 auditor raise them), assign and date each one, attach the documents and mark
 it *provided*; the auditor accepts or returns it. Lines assigned to you are
-also listed on this page even if you cannot see the package itself.
+also listed on this page even if you cannot see the package itself, until the
+package is withdrawn: its lines then keep their status but are no longer work.
 
 ### Settings
 - **Profile**: name and job title. Your email is shown but not editable:

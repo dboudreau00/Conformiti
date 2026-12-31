@@ -1,11 +1,12 @@
 import re
+from contextlib import nullcontext
 
 import django_filters as filters
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import APIException, ErrorDetail, PermissionDenied, ValidationError
+from rest_framework.exceptions import APIException, ErrorDetail, NotFound, PermissionDenied, ValidationError
 from rest_framework.filters import OrderingFilter
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -18,6 +19,7 @@ from .models import (
     Folder,
     FolderPermission,
     MANAGE,
+    MAX_FOLDER_DEPTH,
     FormTemplate,
 )
 from config.personfilters import IdFilterSet, person
@@ -49,13 +51,45 @@ class Conflict(APIException):
 
 
 def _refuse_if_sealed_evidence(documents, detail):
-    """Refuse a delete that would take evidence out of a sealed or withdrawn audit package. The package row would keep
-    its pin, but its file route, its verification and its export would answer for a document that is gone."""
-    from attestations.models import EvidencePackage
+    """Refuse at once a delete that would take evidence out of a sealed or withdrawn audit package. The package row would
+    keep its pin, but its file route, its verification and its export would answer for a document that is gone. A closed
+    package never reopens, so this read needs no lock; a seal that commits after it is caught by ``_delete_unless_held``."""
+    from attestations.locking import sealed_evidence
 
-    closed = (EvidencePackage.Status.SEALED, EvidencePackage.Status.WITHDRAWN)
-    if documents.filter(package_pins__package_control__package__status__in=closed).exists():
+    if sealed_evidence(documents).exists():
         raise Conflict(detail)
+
+
+def _delete_unless_held(delete, instance, detail):
+    """Run one of ``attestations.locking``'s deletes, which decide under the locks a seal also takes: evidence a package
+    sealed meanwhile is a 409 with ``detail``; pins that kept changing on every attempt, or a database error caught
+    inside the delete, a plain 409."""
+    from attestations.locking import EvidenceHeld, Interrupted, KeptChanging
+
+    try:
+        delete(instance)
+    except EvidenceHeld:
+        raise Conflict(detail)
+    except (KeptChanging, Interrupted):
+        raise Conflict()
+
+
+def _refuse_unless_committable():
+    """Answer 409 when code run by a save (a signal receiver) caught a database error inside this transaction. The block
+    would roll back at its end with no error, and the response would describe a change that was never saved."""
+    if transaction.get_connection().needs_rollback:
+        raise Conflict()
+
+
+def _parent_chain(folder_id):
+    """Ids from ``folder_id`` up to its top-level folder, or None for a chain that loops or runs past the ceiling."""
+    chain, node = [], folder_id
+    while node is not None:
+        if node in chain or len(chain) > MAX_FOLDER_DEPTH:
+            return None
+        chain.append(node)
+        node = Folder.objects.filter(pk=node).values_list("parent_id", flat=True).first()
+    return chain
 
 
 def _natural_key(name):
@@ -127,7 +161,8 @@ class FolderViewSet(viewsets.ModelViewSet):
         folder = serializer.instance
         user = self.request.user
         new_parent = serializer.validated_data.get("parent", folder.parent)
-        if (new_parent.id if new_parent else None) != folder.parent_id:
+        moving = (new_parent.id if new_parent else None) != folder.parent_id
+        if moving:
             if new_parent is not None and not new_parent.can_view(user):
                 raise ValidationError({"parent": _missing_pk(new_parent.pk)})
             if folder.is_seeded:
@@ -145,16 +180,47 @@ class FolderViewSet(viewsets.ModelViewSet):
         new_owner = serializer.validated_data.get("owner", folder.owner)
         if (new_owner.id if new_owner else None) != folder.owner_id and not folder.can_manage(user):
             raise PermissionDenied("You need manage access on a folder to change its owner.")
-        serializer.save()
+        with transaction.atomic() if moving else nullcontext():
+            if moving:
+                self._hold_move(folder, new_parent)
+            serializer.save()
+            if moving:
+                _refuse_unless_committable()
+
+    @staticmethod
+    def _hold_move(folder, new_parent):
+        """Hold the folder, its destination and every folder above the destination, in id order as a folder delete takes
+        folders (``attestations.locking``), before the move writes. A move into a folder being deleted waits and then
+        finds it gone, instead of landing where the delete has already looked. The cycle check is made again on the
+        chain as it stands under the locks: two moves that would close a loop between them both hold a folder on that
+        chain, so the second waits for the first and then sees it. FOR UPDATE: writing ``parent`` takes that lock on the
+        moved row anyway."""
+        from attestations.locking import hold_folders
+
+        chain = (_parent_chain(new_parent.pk) or [new_parent.pk]) if new_parent is not None else []
+        held = hold_folders({folder.pk, *chain}, no_key=False)
+        if folder.pk not in held:
+            raise NotFound()
+        if new_parent is None:
+            return
+        if new_parent.pk not in held:
+            raise ValidationError({"parent": _missing_pk(new_parent.pk)})
+        now = _parent_chain(new_parent.pk)
+        if now is None or folder.pk in now:
+            raise ValidationError({"parent": ["A folder cannot be moved inside itself or one of its subfolders."]})
+        if not set(now) <= held:
+            # Above the destination the tree changed after it was read: the chain is not all held, so not all checked.
+            raise Conflict()
 
     def perform_destroy(self, instance):
+        from attestations.locking import delete_folder
+
         # Deleting a generated framework/category/control folder would cascade every document and grant beneath it.
         if instance.is_seeded:
             raise PermissionDenied("Framework folders cannot be deleted.")
-        _refuse_if_sealed_evidence(
-            Document.objects.filter(folder_id__in=instance.subtree_ids()),
-            "A document in this folder is evidence in a sealed audit package, so the folder cannot be deleted.")
-        instance.delete()
+        detail = "A document in this folder is evidence in a sealed audit package, so the folder cannot be deleted."
+        _refuse_if_sealed_evidence(Document.objects.filter(folder_id__in=instance.subtree_ids()), detail)
+        _delete_unless_held(delete_folder, instance, detail)
 
     @action(detail=False, methods=["get"])
     def tree(self, request):
@@ -288,11 +354,24 @@ class DocumentViewSet(viewsets.ModelViewSet):
             raise ValidationError({"folder": _missing_pk(folder.pk)})
         self._require_folder_edit(folder)
 
+    @staticmethod
+    def _hold_move(target, doc, missing):
+        """Hold the destination, then the document, the order a folder delete takes them in (``attestations.locking``),
+        before a move writes: a move into a folder being deleted waits and then finds it gone, instead of landing where
+        the delete has already looked."""
+        from attestations.locking import hold_documents, hold_folders
+
+        if target.pk not in hold_folders([target.pk]):
+            raise ValidationError(missing)
+        if doc.pk not in hold_documents([doc.pk]):
+            raise NotFound()
+
     def perform_destroy(self, instance):
-        _refuse_if_sealed_evidence(
-            Document.objects.filter(pk=instance.pk),
-            "This document is evidence in a sealed audit package and cannot be deleted.")
-        instance.delete()
+        from attestations.locking import delete_document
+
+        detail = "This document is evidence in a sealed audit package and cannot be deleted."
+        _refuse_if_sealed_evidence(Document.objects.filter(pk=instance.pk), detail)
+        _delete_unless_held(delete_document, instance, detail)
 
     def perform_create(self, serializer):
         folder = serializer.validated_data["folder"]
@@ -315,13 +394,19 @@ class DocumentViewSet(viewsets.ModelViewSet):
         # Moving by PATCH needs what `move` needs: edit on the destination (else a document could be planted there)
         # and on the source, since an owner with view alone must not take evidence out of a folder.
         new_folder = serializer.validated_data.get("folder")
-        if new_folder is not None and new_folder.id != serializer.instance.folder_id:
+        moving = new_folder is not None and new_folder.id != serializer.instance.folder_id
+        if moving:
             # Destination first: checking the source first answered 403 for a hidden folder and 400 for a missing one.
             self._require_target_folder(new_folder)
             self._require_folder_edit(serializer.instance.folder)
         before = serializer.instance.next_review_date
         clock = (serializer.instance.review_cadence, serializer.instance.last_reviewed)
-        doc = serializer.save()
+        with transaction.atomic() if moving else nullcontext():
+            if moving:
+                self._hold_move(new_folder, serializer.instance, {"folder": _missing_pk(new_folder.pk)})
+            doc = serializer.save()
+            if moving:
+                _refuse_unless_committable()
         # The review clock moves only with what it is computed from. Recomputed on every edit, a document never yet
         # reviewed would count from today again, so correcting a typo would push its review out a whole cadence.
         if (doc.review_cadence, doc.last_reviewed) == clock:
@@ -361,8 +446,11 @@ class DocumentViewSet(viewsets.ModelViewSet):
         if not target.can_view(request.user):
             raise ValidationError({"folder": "That folder was not found."})
         self._require_folder_edit(target)
-        doc.folder = target
-        doc.save(update_fields=["folder", "updated_at"])
+        with transaction.atomic():
+            self._hold_move(target, doc, {"folder": "That folder was not found."})
+            doc.folder = target
+            doc.save(update_fields=["folder", "updated_at"])
+            _refuse_unless_committable()
         return Response(DocumentSerializer(doc, context={"request": request}).data)
 
     @action(detail=True, methods=["post"])

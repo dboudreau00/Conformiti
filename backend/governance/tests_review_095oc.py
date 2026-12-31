@@ -105,7 +105,8 @@ class LastAdministratorTests(APITestBase):
 
         with mock.patch.object(QuerySet, "select_for_update", record):
             self.review_other_workspace({"bea", "bex"})
-        self.assertIn(("User", {"of": ("self",)}), seen)
+        # 0.9.5om review: the lock is NO KEY UPDATE (accounts.views.lock_administrators).
+        self.assertIn(("User", {"of": ("self",), "no_key": True}), seen)
 
     def test_an_ordinary_account_is_still_revoked_beside_the_administrators(self):
         beta, _, _, applied = self.review_other_workspace({"bev"})

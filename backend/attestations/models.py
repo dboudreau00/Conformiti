@@ -413,8 +413,12 @@ class PbcRequest(TenantModel):
 
     @property
     def is_overdue(self):
+        """Past its date and still work. A line on a withdrawn package keeps its status as history but is never
+        overdue: nobody owes the answer any more (review 2026-12-27, R5)."""
         from django.utils import timezone
-        return bool(self.is_actionable and self.due_date and self.due_date < timezone.localdate())
+
+        from .actionable import is_actionable
+        return bool(self.due_date and self.due_date < timezone.localdate() and is_actionable(self))
 
 
 class PbcItem(TenantModel):

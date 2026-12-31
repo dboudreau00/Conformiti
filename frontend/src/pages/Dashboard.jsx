@@ -14,7 +14,7 @@ import { Legend, SegmentBar } from "../components/ui/Meter.jsx";
 import { Label, LoadError, Loading, Panel, PanelHeader } from "../components/ui/Panel.jsx";
 import { joinAll } from "../components/ui/ShowMore.jsx";
 import { loadFailReason } from "../utils/a11y.js";
-import { CONTROL_STATUS, monthDelta } from "../utils/tone.js";
+import { CONTROL_STATUS, readinessChange } from "../utils/tone.js";
 
 const SOURCES = [
   { key: "summary", label: "dashboard figures", url: "/analytics/summary/" },
@@ -94,8 +94,9 @@ export default function Dashboard({ me }) {
       .filter((p) => p[key] !== null && p[key] !== undefined)
       .map((p) => ({ label: p.label, value: p[key] }));
   }, [readiness, scored]);
-  const delta = scored ? readiness?.score_delta_pts : readiness?.delta_pts;
-  const deltaBadge = delta != null ? monthDelta(delta) : null;
+  // The change in the figure the card shows, named by the months it compares; none when that figure has no earlier
+  // month to compare with.
+  const deltaBadge = readinessChange(readiness, scored ? "score" : "share");
   const bandSegments = useMemo(() => {
     const by = readiness?.bands || {};
     return [
@@ -180,7 +181,7 @@ export default function Dashboard({ me }) {
                         height={62}
                         showValues
                         unit={scored ? "" : "%"}
-                        ariaLabel={`Readiness trend over the last ${trendPoints.length} months`}
+                        ariaLabel={`Readiness trend, ${trendPoints.length} months with a snapshot from ${trendPoints[0].label} to ${trendPoints[trendPoints.length - 1].label}`}
                       />
                     ) : (
                       <div className="flex h-[72px] items-center justify-center rounded-lg border border-dashed border-line">

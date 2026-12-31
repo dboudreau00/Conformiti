@@ -7,6 +7,7 @@ import { errorText, loadFailReason } from "../utils/a11y.js";
 import { fmtDate } from "../utils/format.js";
 import { Badge } from "../components/ui/Badge.jsx";
 import { Button } from "../components/ui/Button.jsx";
+import { DateField } from "../components/ui/DateField.jsx";
 import { ConfirmDialog } from "../components/ui/Dialog.jsx";
 import { Meter } from "../components/ui/Meter.jsx";
 import { Empty, Label, LoadError, Loading, Panel, PanelHeader } from "../components/ui/Panel.jsx";
@@ -760,10 +761,9 @@ export default function Meetings({ me }) {
                             <label htmlFor="mm-date" className="field-label">
                               Date
                             </label>
-                            <input
+                            <DateField
                               id="mm-date"
                               name="date"
-                              type="date"
                               required
                               className="input tabular"
                               value={mf.date}

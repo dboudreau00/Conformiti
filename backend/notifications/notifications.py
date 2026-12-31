@@ -1,9 +1,54 @@
-"""Per-user notifications computed on request, not stored. Each item's ``key`` must stay stable: read and dismissed
-state (NotificationReceipt) is stored against it."""
+"""Per-user notifications computed on request, not stored. Each item's ``key`` names its subject and must stay stable;
+with the occurrence added (``receipt_key``) it is what read and dismissed state (NotificationReceipt) is stored against,
+and the ``id`` the API gives the browser."""
+import re
+from datetime import date, datetime
+
 from .wording import count_of
 
 SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 MAX_ITEMS = 40
+# Every id is made here, from keys and dates: printable ASCII with no spaces, cut to the receipt column's 120.
+ID_SHAPE = re.compile(r"[\x21-\x7e]{1,120}")
+# Digests whose occurrence is their newest member (an id or a date) rise as they grow and fall as they shrink. A
+# dismissal or a read mark holds while the digest only shrinks, and ends when a member newer than the marked one joins.
+# Their occurrence also names the workspace (_in_workspace): receipts are per person, and one person can read several
+# workspaces, whose digests share a key.
+_RISING = {
+    "digest-evidence-gap": int, "digest-pbc-unassigned": int,
+    "digest-risks-overdue": date.fromisoformat, "digest-docs-overdue": date.fromisoformat,
+    "digest-pbc-overdue": date.fromisoformat, "digest-quarantined": datetime.fromisoformat,
+}
+
+
+def is_id(value):
+    """Whether ``value`` has the shape of a notification id. Anything else cannot be in a feed, and is refused before
+    it reaches a query: some databases answer a NUL or a lone surrogate with an error rather than a miss."""
+    return isinstance(value, str) and ID_SHAPE.fullmatch(value) is not None
+
+
+def _marker(key, occurrence):
+    """``(scope, value)`` to compare the occurrence of a notice that rises as it grows (see _RISING) by, or None for a
+    notice that does not. Raises ValueError for an occurrence of another shape, such as one stored by an older release.
+    Answers waiting in a package need no scope: the package id is unique across workspaces."""
+    if key.startswith("pbc-awaiting:"):
+        return "", datetime.fromisoformat(occurrence)
+    read = _RISING.get(key)
+    if read is None:
+        return None
+    scope, sep, value = occurrence.partition(":")
+    if not sep or not scope.startswith("w"):
+        raise ValueError(occurrence)
+    return scope, read(value)
+
+
+def _in_workspace(value):
+    """A digest's occurrence: its newest member, in the active workspace (``w<id>:<member>``)."""
+    if value is None:
+        return None
+    from accounts import tenancy
+
+    return f"w{tenancy.current_id() or 0}:{value.isoformat() if hasattr(value, 'isoformat') else value}"
 
 
 def _in_days(n):
@@ -16,7 +61,12 @@ def _days_ago(n):
 
 def _n(key, category, severity, title, detail, to, as_of=None, occurrence=None):
     """``occurrence`` names this round of a notice that comes round again (the due date it is about, the outage it
-    reports): read and dismissed state is kept per occurrence, so a notice dismissed once returns the next time."""
+    reports): read and dismissed state is kept per occurrence, so a notice dismissed once returns the next time.
+    Every notice whose date or subject can move gives one; a notice back on an occurrence already dismissed stays
+    dismissed. Those without are about something that happens once (a returned, filed or lapsed questionnaire, an
+    access review, which cannot reopen) or a state with nothing to date it (half a vendor matrix): their dismissal
+    lasts while the key is in the feed. Digests name their newest member and hold a dismissal while they shrink
+    (_RISING), so a member that joins with an older date or id than the newest does not bring them back."""
     return {
         "key": key,
         "category": category,
@@ -37,8 +87,9 @@ def receipt_key(item):
 
 
 def public(item):
-    """The notice as the API gives it."""
-    return {k: v for k, v in item.items() if k != "occurrence"}
+    """The notice as the API gives it. ``id`` names this occurrence: the browser sends it back to dismiss or mark read,
+    so a screen drawn before the notice moved on (a new due date, another outage) cannot act on the newer one."""
+    return {"id": receipt_key(item), **{k: v for k, v in item.items() if k != "occurrence"}}
 
 
 # Each source imports its models inside its function, so this module loads without Django configured and takes no part
@@ -89,13 +140,23 @@ def _vendor_items(user, today):
                 f"Was due {v.next_review_date.isoformat()}", "/vendors", v.next_review_date,
                 occurrence=v.next_review_date,
             ))
-        posture = v.assurance()["posture"]
-        if posture in ("expired", "none") and v.tier in ("critical", "high"):
+        assurance = v.assurance()
+        posture = assurance["posture"]
+        # Answers nobody has reviewed are not assurance (Vendor.assurance): with nothing else on file the vendor has
+        # none, and the alert says what is waiting. The review itself is asked for by the medium questionnaire notice.
+        if posture in ("expired", "none", "awaiting_review") and v.tier in ("critical", "high"):
+            # Nothing ever on file is one occurrence and each latest lapse another, so a dismissal holds until a
+            # report filed since then lapses in its turn; answers awaiting review never lapse, so they move nothing.
+            # Read from the prefetched rows: no query a vendor.
+            lapsed = [a.expires_at for a in v.assessments.all() if a.is_expired and not a.awaits_review]
+            held = {"expired": "expired", "awaiting_review": "no reviewed"}.get(posture, "no")
+            detail = f"{v.get_tier_display()} vendor with {held} assessment on file"
+            if assurance["unread"]:
+                detail += ". Questionnaire answers on file are waiting for review."
             items.append(_n(
                 f"vendor-assurance:{v.id}", "vendor", "high",
-                f"No current assurance over {v.name}",
-                f"{v.get_tier_display()} vendor with {'expired' if posture == 'expired' else 'no'} "
-                "assessment on file", "/vendors",
+                f"No current assurance over {v.name}", detail, "/vendors",
+                occurrence=max(lapsed).isoformat() if lapsed else "none",
             ))
     can_prompt = user.is_superuser or user.can_manage_frameworks
     prompt_vendors = Vendor.objects.filter(status__in=("prospective", "active"))
@@ -116,6 +177,9 @@ def _vendor_items(user, today):
                 f"No shared responsibility matrix yet ({count_of(age, 'day')} since onboarding). "
                 "Record which controls they cover, or import their matrix.",
                 f"/vendors?vendor={v.id}&tab=matrix", timezone.localtime(v.created_at).date(),
+                # A tier raised to critical or high makes it a high notice, which a dismissal of the medium one does
+                # not hide.
+                occurrence="high" if severity == "high" else None,
             ))
         elif total_controls and stated < total_controls * 0.5 and v.tier in ("critical", "high"):
             items.append(_n(
@@ -126,17 +190,24 @@ def _vendor_items(user, today):
             ))
 
     soon = today + timezone.timedelta(days=60)
+    # Answers awaiting review are not assurance, so they are not assurance about to run out either.
     for a in VendorAssessment.objects.filter(
         vendor__owner=user, expires_at__gte=today, expires_at__lte=soon
-    ).select_related("vendor"):
+    ).exclude(kind=VendorAssessment.Kind.QUESTIONNAIRE, result=VendorAssessment.Result.PENDING).select_related(
+            "vendor"):
         days = (a.expires_at - today).days
         items.append(_n(
             f"vendor-expiry:{a.id}", "vendor", "medium",
             f"{a.get_kind_display()} expires for {a.vendor.name}",
             f"Expires {a.expires_at.isoformat()} ({_in_days(days)})",
-            f"/vendors?vendor={a.vendor_id}&tab=assessments", a.expires_at,
+            f"/vendors?vendor={a.vendor_id}&tab=assessments", a.expires_at, occurrence=a.expires_at,
         ))
     for vendor, report in bridge_letter_gaps(user):
+        # A bridge letter filed for this gap that has lapsed too opens the gap again: a new occurrence. From the
+        # prefetched rows.
+        letters = [a.expires_at for a in vendor.assessments.all()
+                   if a.kind == VendorAssessment.Kind.BRIDGE_LETTER and a.expires_at
+                   and report.expires_at <= a.expires_at < today]
         items.append(_n(
             f"vendor-bridge:{vendor.id}", "vendor",
             "high" if vendor.tier in ("critical", "high") else "medium",
@@ -144,7 +215,8 @@ def _vendor_items(user, today):
             f"{report.get_kind_display()} lapsed on {report.expires_at.isoformat()} and nothing "
             "newer is on file. Ask for a bridge letter and file it against the vendor.",
             f"/vendors?vendor={vendor.id}&tab=assessments", report.expires_at,
-            occurrence=f"{report.id}:{report.expires_at.isoformat()}",
+            occurrence=f"{report.id}:{report.expires_at.isoformat()}"
+            + (f":{max(letters).isoformat()}" if letters else ""),
         ))
     returned = QuestionnaireInvite.objects.filter(
         submitted_at__isnull=False, assessment__isnull=False,
@@ -164,7 +236,24 @@ def _vendor_items(user, today):
             f"Questionnaire returned by {inv.vendor.name}",
             f"{inv.respondent_name or inv.sent_to} answered {count_of(answered, 'question')} on "
             f"{timezone.localtime(inv.submitted_at).date().isoformat()}. Review the answers and record the outcome.",
-            f"/vendors?vendor={inv.vendor_id}&tab=questionnaire", timezone.localtime(inv.submitted_at).date(),
+            f"/vendors?vendor={inv.vendor_id}&tab=assessments", timezone.localtime(inv.submitted_at).date(),
+        ))
+    # Answers filed here with no link behind them, and no result recorded: until someone reviews them they are not
+    # assurance (Vendor.assurance), so they are asked about as returned answers are, for the same people, on the
+    # vendors that are not offboarded.
+    filed = VendorAssessment.objects.filter(
+        kind=VendorAssessment.Kind.QUESTIONNAIRE, result=VendorAssessment.Result.PENDING, invites__isnull=True,
+    ).exclude(vendor__status=Vendor.Status.OFFBOARDED).select_related("vendor")
+    if not can_prompt:
+        filed = filed.filter(vendor__owner=user)
+    for a in filed:
+        filed_on = timezone.localtime(a.created_at).date()
+        items.append(_n(
+            f"vendor-questionnaire-filed:{a.id}", "vendor", "medium",
+            f"Questionnaire awaiting review: {a.vendor.name}",
+            f"Filed on {filed_on.isoformat()} with no result recorded. Review the answers and record the outcome; "
+            "until then they do not count as assurance.",
+            f"/vendors?vendor={a.vendor_id}&tab=assessments", filed_on,
         ))
     for inv in lapsed:
         items.append(_n(
@@ -193,11 +282,14 @@ def _risk_items(user, today):
                 "/risks", r.due_date, occurrence=r.due_date,
             ))
         elif r.rating in ("critical", "high"):
+            # The rating and the due date it names: a high risk raised to critical, or given a new date, is a new
+            # notice, and a dismissal of the old one does not hide it.
             items.append(_n(
                 f"risk-high:{r.id}", "risk", "medium",
                 f"{r.rating.title()} risk assigned to you: {r.title}",
                 f"Score {r.score}" + (f" · due {r.due_date.isoformat()}" if r.due_date else ""),
                 "/risks", r.due_date,
+                occurrence=f"{r.rating}:{r.due_date.isoformat()}" if r.due_date else r.rating,
             ))
     return items
 
@@ -209,17 +301,18 @@ def _event_items(user, today):
     my_events = CalendarEvent.objects.filter(assignee=user, completed=False)
     for e in my_events:
         days = (e.date - today).days
+        # Per date: an event moved to another day is a new occurrence.
         if days < 0:
             items.append(_n(
                 f"event-overdue:{e.id}", "event", "high",
                 f"Event overdue: {e.title}",
-                f"Was due {e.date.isoformat()}", "/", e.date,
+                f"Was due {e.date.isoformat()}", "/", e.date, occurrence=e.date,
             ))
         elif days <= 7:
             items.append(_n(
                 f"event-soon:{e.id}", "event", "low",
                 f"Event coming up: {e.title}",
-                f"{e.date.isoformat()} ({_in_days(days)})", "/", e.date,
+                f"{e.date.isoformat()} ({_in_days(days)})", "/", e.date, occurrence=e.date,
             ))
     return items
 
@@ -271,7 +364,7 @@ def _scanner_items(user, today):
                 f"{count_of(held, 'document')} in quarantine",
                 "The scanner matched a signature on a stored file; it cannot be opened until "
                 "a re-scan clears it or it is deleted.", "/documents", today,
-                occurrence=flagged["latest"].isoformat(timespec="minutes") if flagged["latest"] else None,
+                occurrence=_in_workspace(flagged["latest"].isoformat(timespec="minutes") if flagged["latest"] else None),
             ))
     return items
 
@@ -291,14 +384,18 @@ def _register_digest_items(user, today):
             items.append(_n(
                 "digest-risks-overdue", "risk", "high",
                 f"{count_of(overdue_risks, 'risk')} overdue across the register",
-                "Remediation past its target date", "/risks", today, occurrence=late["latest"],
+                "Remediation past its target date", "/risks", today, occurrence=_in_workspace(late["latest"]),
             ))
-        no_eu = Control.objects.annotate(n=Count("evidence_links")).filter(n=0).count()
+        # Controls carry no date, so the newest one in the gap names the occurrence, as the latest due date does for
+        # the other digests: controls added since a dismissal bring the notice back.
+        gap = Control.objects.annotate(links=Count("evidence_links")).filter(links=0).aggregate(
+            n=Count("id"), newest=Max("id"))
+        no_eu = gap["n"]
         if no_eu:
             items.append(_n(
                 "digest-evidence-gap", "evidence", "low",
                 f"{count_of(no_eu, 'control')} {'has' if no_eu == 1 else 'have'} no evidence linked",
-                "Attach documents to close coverage gaps", "/controls", today,
+                "Attach documents to close coverage gaps", "/controls", today, occurrence=_in_workspace(gap["newest"]),
             ))
     return items
 
@@ -317,7 +414,7 @@ def _document_backlog_items(user, today):
             items.append(_n(
                 "digest-docs-overdue", "doc_review", "medium",
                 f"{count_of(org_overdue, 'document')} past {'its' if org_overdue == 1 else 'their'} review date",
-                "Owned by other team members", "/documents", today, occurrence=late["latest"],
+                "Owned by other team members", "/documents", today, occurrence=_in_workspace(late["latest"]),
             ))
     return items
 
@@ -327,7 +424,7 @@ def _pbc_items(user, today):
 
     from attestations import access as package_access
     from attestations.models import EvidencePackage, PbcRequest
-    from django.db.models import Count, Max
+    from django.db.models import Count, Max, Q
 
     items = []
     # Through the readable set, as the request list itself is: an auditor named on a line stops hearing about it when
@@ -369,25 +466,32 @@ def _pbc_items(user, today):
             items.append(_n(
                 "digest-pbc-overdue", "pbc", "high",
                 f"{count_of(org_overdue, 'auditor request')} overdue",
-                "Assigned to other people, past their due date", "/packages", today, occurrence=late["latest"],
+                "Assigned to other people, past their due date", "/packages", today, occurrence=_in_workspace(late["latest"]),
             ))
-        unassigned = PbcRequest.objects.filter(
+        # The newest request without an owner names the occurrence: requests raised since a dismissal bring it back.
+        orphans = PbcRequest.objects.filter(
             status__in=PbcRequest.ACTIONABLE, assignee__isnull=True,
-        ).exclude(package__status=EvidencePackage.Status.WITHDRAWN).count()
+        ).exclude(package__status=EvidencePackage.Status.WITHDRAWN).aggregate(n=Count("id"), newest=Max("id"))
+        unassigned = orphans["n"]
         if unassigned:
             items.append(_n(
                 "digest-pbc-unassigned", "pbc", "medium",
                 f"{count_of(unassigned, 'auditor request')} without an owner",
-                "Assign each one so it gets chased", "/packages", today,
+                "Assign each one so it gets chased", "/packages", today, occurrence=_in_workspace(orphans["newest"]),
             ))
     if getattr(user, "is_auditor", False):
         for pkg in package_access.readable_packages(user):
-            waiting = pkg.pbc_requests.filter(status=PbcRequest.Status.PROVIDED).count()
+            # The latest answer in the package, waiting or not, names the occurrence: an answer provided after a
+            # dismissal brings the notice back, and accepting one of the waiting answers does not.
+            figures = pkg.pbc_requests.aggregate(
+                waiting=Count("id", filter=Q(status=PbcRequest.Status.PROVIDED)), latest=Max("provided_at"))
+            waiting = figures["waiting"]
             if waiting:
                 items.append(_n(
                     f"pbc-awaiting:{pkg.id}", "pbc", "medium",
                     f"{count_of(waiting, 'answer')} to review in {pkg.name}",
                     "Provided by the organisation; accept or return each one", "/packages", today,
+                    occurrence=figures["latest"].isoformat(timespec="seconds") if figures["latest"] else None,
                 ))
     return items
 
@@ -418,7 +522,9 @@ def _access_review_items(user, today):
     return items
 
 
-def build(user):
+def notices(user):
+    """Every notice for ``user``, most severe and then oldest first, before dismissals and the cut. The core's own:
+    an add-on's notices join in ``build``."""
     from django.utils import timezone
 
     today = timezone.localdate()
@@ -429,4 +535,60 @@ def build(user):
     ):
         items += section(user, today)
     items.sort(key=lambda i: (SEVERITY_RANK.get(i["severity"], 9), i["as_of"] or ""))
-    return items[:MAX_ITEMS]
+    return items
+
+
+def build(user):
+    """``user``'s feed: their notices less the occurrences they have dismissed, cut to MAX_ITEMS. Dismissals come off
+    before the cut: otherwise forty dismissed notices fill the feed and hide the rest until their conditions change."""
+    items = notices(user)
+    dismissed = held(user, items, "dismissed_at")
+    return [i for i in items if receipt_key(i) not in dismissed][:MAX_ITEMS]
+
+
+def held(user, items, field):
+    """The receipt keys among ``items`` that ``user`` has marked: ``field`` is ``dismissed_at`` or ``seen_at``. Asked in
+    slices: past the limit a backlog can be long, and SQLite caps the parameters one query may carry. A rising digest
+    (_RISING) also counts as marked while a mark on the same digest, in the same workspace, names a member as new as
+    its newest, so it stays dismissed or read as the digest shrinks."""
+    from django.db.models import Q
+
+    from .models import NotificationReceipt
+
+    marked = {f"{field}__isnull": False}
+    keys = sorted({receipt_key(i) for i in items})
+    found = set()
+    for start in range(0, len(keys), 500):
+        found.update(NotificationReceipt.objects.filter(
+            user=user, key__in=keys[start:start + 500], **marked).values_list("key", flat=True))
+    rising = {}
+    for item in items:
+        if not item.get("occurrence") or receipt_key(item) in found:
+            continue
+        try:
+            current = _marker(item["key"], item["occurrence"])
+        except ValueError:
+            continue
+        if current is not None:
+            rising[item["key"]] = (receipt_key(item), current)
+    if not rising:
+        return found
+    # By prefix, not one term a digest: an auditor can have answers waiting in a thousand packages, and SQLite
+    # refuses an expression that deep.
+    prefixes = {"pbc-awaiting:" if key.startswith("pbc-awaiting:") else "digest-" for key in rising}
+    by_prefix = Q()
+    for prefix in prefixes:
+        by_prefix |= Q(key__startswith=prefix)
+    for key in NotificationReceipt.objects.filter(by_prefix, user=user, **marked).values_list("key", flat=True):
+        subject, _, occurrence = key.partition("@")
+        if subject not in rising:
+            continue
+        current_key, (scope, newest) = rising[subject]
+        try:
+            stored = _marker(subject, occurrence)
+            if stored[0] == scope and stored[1] >= newest:
+                found.add(current_key)
+        except (TypeError, ValueError):
+            # A marker of another shape (an older release, another workspace's kind of value): it holds nothing.
+            continue
+    return found
