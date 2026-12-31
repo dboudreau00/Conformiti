@@ -72,7 +72,7 @@ What an outside release review of 0.9.5ol and a full code review after it found,
 - Auditor request writes on a sealed package wait for a withdrawal in progress and are then refused. Package writes naming a removed framework, category or control answer 409. The comparison with a predecessor is refused before it is built when the caller cannot read the predecessor.
 - The request summary gains `closed`, for open and returned lines on a withdrawn package; `?mine=1` leaves those lines out.
 - The readiness summary gains `delta_from`, `delta_to`, `score_delta_from`, `score_delta_to` and `current_month`.
-- A lone surrogate in a JSON body is removed instead of refused, and an over-nested body answers 400 `bad_body`.
+- A lone surrogate in a JSON body is removed instead of refused, and a body nested more than 100 levels deep answers 400 `bad_body`.
 - A list filter with a fraction or an impossible id gives an empty page. The bulk evidence link refuses a control id that is not a whole number. The framework list sorts by `name`, `key` or `version` only.
 
 ## [0.9.5ol], 2026-12-24

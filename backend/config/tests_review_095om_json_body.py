@@ -10,7 +10,7 @@ import json
 from django.test import SimpleTestCase
 from rest_framework.test import APIClient
 
-from config.parsers import without_lone_surrogates
+from config.parsers import MAX_DEPTH, nested_too_deeply, without_lone_surrogates
 from governance.models import Risk
 from testutils import APITestBase
 
@@ -32,6 +32,19 @@ class NestedBodyTests(APITestBase):
                 self.assertEqual(response.status_code, 400, response.content[:200])
                 self.assertEqual(response.json(), {"detail": "The JSON is nested too deeply.", "code": "bad_body"})
         self.assertFalse(Risk.objects.exists())
+
+    def test_a_body_past_the_depth_limit_is_a_400_on_every_python(self):
+        # Python 3.14 parses a body thousands of levels deep without a RecursionError, so the limit is the parser's.
+        for depth in (MAX_DEPTH + 1, 5000):
+            with self.subTest(depth=depth):
+                response = self.send('{"title": "Deep", "description": "x", "extra": ' + nested(depth) + "}")
+                self.assertEqual(response.status_code, 400, response.content[:200])
+                self.assertEqual(response.json(), {"detail": "The JSON is nested too deeply.", "code": "bad_body"})
+        self.assertFalse(Risk.objects.exists())
+
+    def test_a_body_at_the_depth_limit_parses(self):
+        response = self.send('{"title": "Deep enough", "description": "x", "extra": ' + nested(MAX_DEPTH - 1) + "}")
+        self.assertEqual(response.status_code, 201, response.content[:300])
 
     def test_ordinary_nesting_still_parses(self):
         response = self.send(json.dumps({"title": "Nested notes", "description": "x", "extra": [[[["deep"]]]]}))
@@ -71,3 +84,10 @@ class WalkTests(SimpleTestCase):
         for _ in range(5000):
             cleaned = cleaned[0]
         self.assertEqual((cleaned, text), ("end", "\ud800end"))
+
+
+class DepthTests(SimpleTestCase):
+    def test_depth_counts_lists_and_objects_alike(self):
+        self.assertFalse(nested_too_deeply({"a": [{"b": [1]}]}, limit=4))
+        self.assertTrue(nested_too_deeply({"a": [{"b": [1]}]}, limit=3))
+        self.assertFalse(nested_too_deeply("text", limit=0))
